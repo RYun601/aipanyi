@@ -10,6 +10,7 @@ import (
 	"aipanyi/backend/db"
 	"aipanyi/backend/logger"
 	"aipanyi/backend/models"
+	planpkg "aipanyi/backend/plans"
 )
 
 // buildAnalysisMemoryBlock 为桌面端 AI 分析汇总该股票上一次分析、之后的成交、
@@ -95,6 +96,25 @@ func buildAnalysisMemoryBlock(stockCode string, now time.Time) string {
 		}
 	}
 
+	since := now.AddDate(0, -1, 0)
+	if hasLast {
+		since = last.CreatedAt
+	}
+	events, err := planpkg.EventsSince(db.Dao, code, since, 20)
+	if err != nil {
+		logger.SugaredLogger.Warnf("desktop analysis memory: list plan events failed: %v", err)
+	}
+	memoryEvents := make([]analysismemory.PlanEvent, 0, len(events))
+	for _, ev := range events {
+		memoryEvents = append(memoryEvents, analysismemory.PlanEvent{
+			PlanID:        ev.PlanID,
+			ScenarioTitle: ev.ScenarioTitle,
+			Type:          ev.AlertType,
+			At:            ev.TriggeredAt,
+			Price:         ev.Price,
+		})
+	}
+
 	var klines []analysismemory.Kline
 	if hasLast {
 		lastDay := last.CreatedAt.In(time.Local).Format("2006-01-02")
@@ -118,6 +138,7 @@ func buildAnalysisMemoryBlock(stockCode string, now time.Time) string {
 		Last:        lastAnalysis,
 		Trades:      trades,
 		Plans:       memoryPlans,
+		Events:      memoryEvents,
 		Cost:        follow.CostPrice,
 		Quantity:    follow.Volume,
 		LatestClose: kLineClose(bars),

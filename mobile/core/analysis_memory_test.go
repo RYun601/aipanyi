@@ -1,6 +1,7 @@
 package mobilecore
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,6 +24,8 @@ func TestBuildAnalysisMemoryBlockFromLocalState(t *testing.T) {
 		&priceAlert{},
 		&data.FollowedStock{},
 		&tradeEntry{},
+		&models.DailyOperationPlan{},
+		&models.DailyOperationPlanEvent{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -74,6 +77,34 @@ func TestBuildAnalysisMemoryBlockFromLocalState(t *testing.T) {
 		t.Fatalf("create alert: %v", err)
 	}
 
+	scenariosJSON, _ := json.Marshal([]models.OperationScenario{
+		{Title: "破位", Condition: "跌破 38.68", Action: "清仓剩余", StopLossPriceNum: 38.68},
+	})
+	plan := models.DailyOperationPlan{
+		PlanDate:    "2026-11-27",
+		StockCode:   "sh601127",
+		StockName:   "赛力斯",
+		Status:      "pending",
+		EnableAlert: true,
+		Scenarios:   string(scenariosJSON),
+	}
+	if err := db.Dao.Create(&plan).Error; err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	eventAt := time.Date(2026, 11, 27, 10, 58, 0, 0, time.Local)
+	if err := db.Dao.Create(&models.DailyOperationPlanEvent{
+		PlanID:        plan.ID,
+		ScenarioIndex: 0,
+		AlertType:     "stop_loss",
+		EventDay:      "2026-11-27",
+		StockCode:     "sh601127",
+		ScenarioTitle: "破位",
+		Price:         38.6,
+		TriggeredAt:   eventAt,
+	}).Error; err != nil {
+		t.Fatalf("create plan event: %v", err)
+	}
+
 	bars := []data.KLineData{
 		{Day: "2026-11-26", Close: "39.00", High: "40.10", Low: "38.80"},
 		{Day: "2026-11-27", Close: "41.14", High: "41.26", Low: "38.86"},
@@ -91,6 +122,10 @@ func TestBuildAnalysisMemoryBlockFromLocalState(t *testing.T) {
 		"跌破 38.68",
 		"待复核（已停用）",
 		"|2026-11-27|41.14|41.26|38.86|",
+		"当前交易计划",
+		"止损价 38.68 未跌破（最近收盘 41.14）",
+		"触发记录：2026-11-27 10:58 止损触发 @38.60",
+		"触发后已有成交：2026-11-27 11:50 卖出 200 股 @42.50",
 	} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("block missing %q:\n%s", want, block)

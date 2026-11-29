@@ -109,6 +109,7 @@ func Start(dataDir string, n Notifier) (string, error) {
 	engineCancel = cancel
 	engine = newAlertEngine()
 	go engine.run(ctx)
+	go newPlanMonitor().run(ctx)
 	go app.resumeTradeStrategies()
 
 	started = true
@@ -158,6 +159,8 @@ func migrateMobile() error {
 		&tradeDraft{},
 		&tradePosition{},
 		&analysisAlertBasis{},
+		&models.DailyOperationPlan{},
+		&models.DailyOperationPlanEvent{},
 	); err != nil {
 		return err
 	}

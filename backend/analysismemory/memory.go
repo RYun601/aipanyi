@@ -301,7 +301,43 @@ func writePlans(b *strings.Builder, in Input) {
 			}
 			b.WriteString("\n")
 		}
+		if fact := executionFact(in, p.ID); fact != "" {
+			b.WriteString("    - 执行核对（程序计算）：" + fact + "\n")
+		}
 	}
+}
+
+// executionFact 用成交记录核对计划触发后是否有对应操作。
+// 只做事实提示，不判断对错；止损/目标视为卖出方向，情景触发视为买入方向。
+func executionFact(in Input, planID uint) string {
+	var latest *PlanEvent
+	for i := range in.Events {
+		ev := &in.Events[i]
+		if ev.PlanID != planID {
+			continue
+		}
+		if latest == nil || ev.At.After(latest.At) {
+			latest = ev
+		}
+	}
+	if latest == nil {
+		return ""
+	}
+	wantSide := "卖出"
+	if latest.Type == "trigger" {
+		wantSide = "买入"
+	}
+	for _, trade := range in.Trades {
+		if !trade.At.After(latest.At) {
+			continue
+		}
+		if strings.Contains(trade.Side, wantSide) {
+			return fmt.Sprintf("触发后已有成交：%s %s %d 股 @%.2f",
+				trade.At.Format("2006-01-02 15:04"), trade.Side, trade.Quantity, trade.Price)
+		}
+	}
+	return fmt.Sprintf("触发后未见%s成交，可能未执行（触发时间 %s，类型 %s）",
+		wantSide, latest.At.Format("2006-01-02 15:04"), eventText(latest.Type))
 }
 
 // scenarioFacts 用最近收盘价核对计划情景，属于程序计算，不依赖模型。

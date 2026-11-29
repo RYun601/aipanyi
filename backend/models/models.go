@@ -1982,6 +1982,25 @@ type OperationDiscipline struct {
 	Detail    string `json:"detail"`    // 说明，如 "首次建仓不超过总计划资金的1/3"
 }
 
+// DailyOperationPlanEvent 记录计划情景的实际触发，用于分析时核对「已触发未执行」。
+// 同一计划、同一情景、同一类型在同一天只保留一条（唯一索引 + OnConflict DoNothing）。
+type DailyOperationPlanEvent struct {
+	ID            uint      `json:"id" gorm:"primarykey"`
+	CreatedAt     time.Time `json:"createdAt"`
+	PlanID        uint      `json:"planId" gorm:"uniqueIndex:idx_plan_event"`
+	ScenarioIndex int       `json:"scenarioIndex" gorm:"uniqueIndex:idx_plan_event"`
+	AlertType     string    `json:"alertType" gorm:"size:20;uniqueIndex:idx_plan_event"` // stop_loss/trigger/target1/target2
+	EventDay      string    `json:"eventDay" gorm:"size:10;uniqueIndex:idx_plan_event"`  // YYYY-MM-DD，本地时区
+	StockCode     string    `json:"stockCode" gorm:"size:20;index"`
+	ScenarioTitle string    `json:"scenarioTitle" gorm:"size:200"`
+	Price         float64   `json:"price"`
+	TriggeredAt   time.Time `json:"triggeredAt" gorm:"index"`
+}
+
+func (DailyOperationPlanEvent) TableName() string {
+	return "daily_operation_plan_event"
+}
+
 type DailyOperationPlanQuery struct {
 	Page      int    `form:"page" json:"page"`           // 页码
 	PageSize  int    `form:"pageSize" json:"pageSize"`   // 每页大小

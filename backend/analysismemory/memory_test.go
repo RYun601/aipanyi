@@ -101,6 +101,30 @@ func TestBuildReportsPlanTriggerFactsFromLatestClose(t *testing.T) {
 	}
 }
 
+func TestBuildReportsTriggeredWithoutTrade(t *testing.T) {
+	eventAt := time.Date(2026, 11, 27, 10, 58, 0, 0, time.Local)
+	base := Input{
+		StockCode: "sh601127",
+		Plans: []Plan{{
+			ID: 12, PlanDate: "2026-11-27", Status: "pending",
+			Scenarios: []Scenario{{Title: "破位", StopLossPriceNum: 38.68}},
+		}},
+		Events: []PlanEvent{{PlanID: 12, ScenarioTitle: "破位", Type: "stop_loss", At: eventAt, Price: 38.6}},
+		Klines: []Kline{{Date: "2026-11-27", Close: "41.14"}},
+	}
+	block := Build(base)
+	if !strings.Contains(block, "触发后未见卖出成交，可能未执行") {
+		t.Fatalf("expected unexecuted fact, got:\n%s", block)
+	}
+
+	executed := base
+	executed.Trades = []Trade{{At: eventAt.Add(time.Hour), Side: "卖出", Price: 38.5, Quantity: 200}}
+	block = Build(executed)
+	if !strings.Contains(block, "触发后已有成交：2026-11-27 11:58 卖出 200 股 @38.50") {
+		t.Fatalf("expected executed fact, got:\n%s", block)
+	}
+}
+
 func TestBuildMarksAlertState(t *testing.T) {
 	triggeredAt := time.Date(2026, 11, 27, 10, 58, 0, 0, time.Local)
 	block := Build(Input{

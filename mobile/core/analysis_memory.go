@@ -1,6 +1,7 @@
 package mobilecore
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"aipanyi/backend/db"
 	"aipanyi/backend/logger"
 	"aipanyi/backend/models"
+	planpkg "aipanyi/backend/plans"
 )
 
 // buildAnalysisMemoryBlock 汇总该股票上一次分析、之后的成交、提醒和行情，
@@ -110,6 +112,62 @@ func buildAnalysisMemoryBlock(code string, now time.Time, bars []data.KLineData)
 		}
 	}
 
+	planRows, err := planpkg.RecentPlans(db.Dao, norm, 3)
+	if err != nil {
+		logger.SugaredLogger.Warnf("mobile analysis memory: list plans failed: %v", err)
+	}
+	memoryPlans := make([]analysismemory.Plan, 0, len(planRows))
+	for _, row := range planRows {
+		var scenarios []models.OperationScenario
+		if raw := strings.TrimSpace(row.Scenarios); raw != "" {
+			_ = json.Unmarshal([]byte(raw), &scenarios)
+		}
+		memoryScenarios := make([]analysismemory.Scenario, 0, len(scenarios))
+		for _, sc := range scenarios {
+			memoryScenarios = append(memoryScenarios, analysismemory.Scenario{
+				Title:            sc.Title,
+				Condition:        sc.Condition,
+				ActionType:       sc.ActionType,
+				Action:           sc.Action,
+				Position:         sc.Position,
+				TriggerPriceMin:  sc.TriggerPriceMin,
+				TriggerPriceMax:  sc.TriggerPriceMax,
+				StopLossPriceNum: sc.StopLossPriceNum,
+				Target1Min:       sc.Target1Min,
+				Target1Max:       sc.Target1Max,
+				Target2Min:       sc.Target2Min,
+				Target2Max:       sc.Target2Max,
+			})
+		}
+		memoryPlans = append(memoryPlans, analysismemory.Plan{
+			ID:        row.ID,
+			PlanDate:  row.PlanDate,
+			PlanEnd:   row.PlanEndDate,
+			Status:    row.Status,
+			Summary:   firstNonEmptyText(row.Summary, row.OverallJudgment),
+			Scenarios: memoryScenarios,
+		})
+	}
+
+	since := now.AddDate(0, -1, 0)
+	if hasLast {
+		since = last.CreatedAt
+	}
+	eventRows, err := planpkg.EventsSince(db.Dao, norm, since, 20)
+	if err != nil {
+		logger.SugaredLogger.Warnf("mobile analysis memory: list plan events failed: %v", err)
+	}
+	memoryEvents := make([]analysismemory.PlanEvent, 0, len(eventRows))
+	for _, ev := range eventRows {
+		memoryEvents = append(memoryEvents, analysismemory.PlanEvent{
+			PlanID:        ev.PlanID,
+			ScenarioTitle: ev.ScenarioTitle,
+			Type:          ev.AlertType,
+			At:            ev.TriggeredAt,
+			Price:         ev.Price,
+		})
+	}
+
 	return analysismemory.Build(analysismemory.Input{
 		StockCode:    norm,
 		StockName:    follow.Name,
@@ -117,6 +175,8 @@ func buildAnalysisMemoryBlock(code string, now time.Time, bars []data.KLineData)
 		Last:         lastAnalysis,
 		Trades:       trades,
 		Alerts:       alerts,
+		Plans:        memoryPlans,
+		Events:       memoryEvents,
 		Cost:         follow.CostPrice,
 		Quantity:     follow.Volume,
 		PositionNote: positionNote,
@@ -132,4 +192,13 @@ func latestKLineClose(bars []data.KLineData) float64 {
 		}
 	}
 	return 0
+}
+
+func firstNonEmptyText(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }
