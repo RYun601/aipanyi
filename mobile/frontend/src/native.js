@@ -57,5 +57,17 @@ export const native = {
   version() {
     const b = nativeBridge()
     return b ? String(safe(() => b.appVersion(), '') || '') : ''
+  },
+  monitorStatus() {
+    const b = nativeBridge()
+    if (!b) return null
+    const raw = safe(() => b.monitorStatus(), '')
+    if (!raw) return null
+    try {
+      return JSON.parse(String(raw))
+    } catch (e) {
+      console.warn('[native] monitorStatus', e)
+      return null
+    }
   }
 }

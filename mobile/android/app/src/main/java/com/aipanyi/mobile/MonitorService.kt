@@ -35,6 +35,7 @@ class MonitorService : Service() {
         RuntimeLog.init(this)
         instance = this
         isRunning = true
+        markStarted()
         RuntimeLog.info(TAG, "service onCreate")
         NotificationHelper.ensureChannels(this)
         startForeground(
@@ -42,6 +43,35 @@ class MonitorService : Service() {
             NotificationHelper.buildOngoing(this, activeCount())
         )
 
+    }
+
+    /**
+     * 写入服务启动状态。
+     *
+     * 上一次会话如果被系统强杀，会留下 running=true 但没有后续心跳；这里把它
+     * 折成 interruptedAt 带给界面，让用户知道上一段监控漏了。
+     */
+    private fun markStarted() {
+        val now = System.currentTimeMillis()
+        val previous = MonitorStatusStore.read(this)
+        val interruptedAt = MonitorStatusStore.interruptedAt(previous, now)
+        if (interruptedAt > 0 && interruptedAt != previous?.interruptedAt) {
+            RuntimeLog.warn(TAG, "previous monitoring interrupted at=${formatTime(interruptedAt)}")
+        }
+        val window = MonitorScheduler.window(this)
+        MonitorStatusStore.write(
+            this,
+            MonitorStatus(
+                running = true,
+                startedAt = now,
+                heartbeatAt = now,
+                activeAlerts = activeCount(),
+                windowStart = window.start,
+                windowEnd = window.end,
+                nextStart = window.next,
+                interruptedAt = interruptedAt
+            )
+        )
     }
 
     private fun ensureCore(recoverOrigin: String? = null) {
@@ -223,6 +253,10 @@ class MonitorService : Service() {
         clearEarlyStart()
         alarmTimeout?.let { handler.removeCallbacks(it) }
         alarmTimeout = null
+        val now = System.currentTimeMillis()
+        MonitorStatusStore.patch(this) {
+            it.copy(running = false, heartbeatAt = now, stoppedAt = now, stoppedReason = reason)
+        }
         RuntimeLog.info(TAG, "stop service reason=$reason")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -249,7 +283,16 @@ class MonitorService : Service() {
     }
 
     override fun onDestroy() {
+        val intentional = stopping
         RuntimeLog.info(TAG, "service onDestroy")
+        if (!intentional) {
+            // 没走 stopInternal 就被销毁（例如外部 stopService）：记一笔，别让界面把
+            // 残留的 running=true 当成“还在监控”。
+            val now = System.currentTimeMillis()
+            MonitorStatusStore.patch(this) {
+                it.copy(running = false, heartbeatAt = now, stoppedAt = now, stoppedReason = "destroyed")
+            }
+        }
         clearEarlyStart()
         stopRunnable?.let { handler.removeCallbacks(it) }
         alarmTimeout?.let { handler.removeCallbacks(it) }
@@ -316,6 +359,7 @@ class MonitorService : Service() {
                     it.alarmTimeout?.let { r -> it.handler.removeCallbacks(r) }
                     it.alarmTimeout = null
                     it.scheduleStopFromPrefs()
+                    NotificationHelper.updateOngoing(it, it.activeCount())
                     it.stopIfIdle("schedule_changed")
                 }
             }
