@@ -93,6 +93,10 @@ export const api = {
   getAnalysisStatus: () => call('GetAnalysisStatus'),
   getAnalysis: (code) => call('GetAnalysis', code),
   extractAlerts: (code) => call('ExtractAlerts', code),
+  extractPlan: (code) => call('ExtractPlan', code),
+  savePlan: (plan) => call('SavePlan', plan),
+  listPlans: (code) => call('ListPlans', code),
+  updatePlanStatus: (id, status) => call('UpdatePlanStatus', Number(id), status),
 
   // AI 配置
   listAIConfigs: () => call('ListAIConfigs'),

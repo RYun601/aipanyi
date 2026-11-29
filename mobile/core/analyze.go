@@ -270,17 +270,29 @@ func (a *mobileApp) runAnalysis(ctx context.Context, runID, code, name string, a
 	if !settings.AutoExtractAlerts {
 		return
 	}
-	suggestions, err := extractAlertsWithConfig(code, name, final, price, cfg)
-	if err != nil {
+	if suggestions, err := extractAlertsWithConfig(code, name, final, price, cfg); err != nil {
 		// 分析本体已经成功，自动提取只是附加能力；失败只记日志，不再用
 		// “AI 未返回文本内容”之类的提示打断用户。手动提取仍会返回错误。
 		logger.SugaredLogger.Warnf("mobile: extract alerts failed: %v", err)
+	} else {
+		assignSuggestionBasis(suggestions, basis)
+		// chatId 让前端能判断这份建议是否仍对应当前这份分析结果。
+		emitMobile("mobileAlertSuggestions", map[string]any{
+			"code": code, "name": name, "chatId": chatID, "suggestions": suggestions,
+		})
+	}
+
+	// 持仓分析附带一份可执行的交易计划建议；必须由用户在前端确认后才保存。
+	if !currentIncluded {
 		return
 	}
-	assignSuggestionBasis(suggestions, basis)
-	// chatId 让前端能判断这份建议是否仍对应当前这份分析结果。
-	emitMobile("mobileAlertSuggestions", map[string]any{
-		"code": code, "name": name, "chatId": chatID, "suggestions": suggestions,
+	plan, err := extractPlanWithConfig(code, name, final, price, cfg)
+	if err != nil {
+		logger.SugaredLogger.Warnf("mobile: extract plan failed: %v", err)
+		return
+	}
+	emitMobile("mobilePlanSuggestions", map[string]any{
+		"code": code, "name": name, "chatId": chatID, "plan": plan,
 	})
 }
 

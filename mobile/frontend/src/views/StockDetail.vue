@@ -8,6 +8,8 @@ import { alertStatus, changeClass, directionText, fmtPercent, fmtPrice, fmtSigne
 import MarkdownView from '../components/MarkdownView.vue'
 import AlertEdit from '../components/AlertEdit.vue'
 import AlertSuggestions from '../components/AlertSuggestions.vue'
+import PlanCard from '../components/PlanCard.vue'
+import PlanSuggestions from '../components/PlanSuggestions.vue'
 import TradeFillEdit from '../components/TradeFillEdit.vue'
 import TradeHistory from '../components/TradeHistory.vue'
 
@@ -57,6 +59,11 @@ const showSuggestions = ref(false)
 const suggestions = ref([])
 const suggestionsChatId = ref('')
 const consumedSuggestionChatId = ref('')
+const plans = ref([])
+const planSuggestion = ref(null)
+const planSuggestionChatId = ref('')
+const planSavedChatId = ref('')
+const showPlanSuggestion = ref(false)
 const showAnalysisSheet = ref(false)
 const analysisPrompts = ref([])
 const selectedPromptId = ref(0)
@@ -67,6 +74,7 @@ const showPromptPreview = ref(false)
 const analysisElsewhere = ref(false)
 let offAnalysis = null
 let offSuggestions = null
+let offPlanSuggestions = null
 let statusTimer = null
 
 const item = computed(() => detail.value?.item || {})
@@ -498,6 +506,44 @@ function onSuggestionsSaved() {
   load()
 }
 
+async function loadPlans() {
+  const code = props.code
+  try {
+    const rows = await api.listPlans(code)
+    if (code === props.code) plans.value = Array.isArray(rows) ? rows : []
+  } catch {
+    if (code === props.code) plans.value = []
+  }
+}
+
+async function extractPlan() {
+  if (running.value) return
+  try {
+    planSuggestion.value = await api.extractPlan(props.code)
+    showPlanSuggestion.value = true
+  } catch (e) {
+    showToast(e?.message || '提取计划失败')
+  }
+}
+
+function onPlanSaved() {
+  if (planSuggestionChatId.value) planSavedChatId.value = planSuggestionChatId.value
+  planSuggestion.value = null
+  showPlanSuggestion.value = false
+  showToast('计划已保存')
+  loadPlans()
+}
+
+async function setPlanStatus(plan, status) {
+  try {
+    await api.updatePlanStatus(plan.id, status)
+    showToast(status === 'completed' ? '已标记完成' : '计划已作废')
+    loadPlans()
+  } catch (e) {
+    showToast(e?.message || '更新计划失败')
+  }
+}
+
 onMounted(() => {
   offTrade = onWS('mobileTradeStrategy', (message) => {
     if (message?.code === currentCode.value) loadTradeStrategy()
@@ -505,6 +551,7 @@ onMounted(() => {
   loadTradeStrategy()
   loadTradeDraft()
   load()
+  loadPlans()
   syncAnalysisStatus()
   offAnalysis = onWS('mobileAnalysis', onAnalysis)
   offSuggestions = onWS('mobileAlertSuggestions', (payload) => {
@@ -519,12 +566,20 @@ onMounted(() => {
     suggestions.value = payload.suggestions || []
     suggestionsChatId.value = payload.chatId || ''
   })
+  offPlanSuggestions = onWS('mobilePlanSuggestions', (payload) => {
+    if (!payload || payload.code !== props.code || payload.error) return
+    if (payload.chatId && payload.chatId === planSavedChatId.value) return
+    // 只缓存，由用户点“查看并确认”后再保存；不自动弹窗打断阅读。
+    planSuggestion.value = payload.plan || null
+    planSuggestionChatId.value = payload.chatId || ''
+  })
 })
 
 onBeforeUnmount(() => {
   stopStatusPolling()
   offAnalysis && offAnalysis()
   offSuggestions && offSuggestions()
+  offPlanSuggestions && offPlanSuggestions()
   offTrade && offTrade()
   tradeLoadId++
 })
@@ -544,10 +599,16 @@ watch(
     pendingTrade.value = null
     showTrade.value = false
     showTradeHistory.value = false
+    plans.value = []
+    planSuggestion.value = null
+    planSuggestionChatId.value = ''
+    planSavedChatId.value = ''
+    showPlanSuggestion.value = false
     resetSuggestionCache()
     loadTradeStrategy()
     loadTradeDraft()
     load()
+    loadPlans()
     syncAnalysisStatus()
   }
 )
@@ -729,6 +790,15 @@ watch(
             </div>
           </template>
         </div>
+
+        <PlanCard
+          :plans="plans"
+          :suggestion="planSuggestion"
+          :can-extract="!!displayAnalysis && !running"
+          @extract="extractPlan"
+          @open-suggestion="showPlanSuggestion = true"
+          @status="setPlanStatus"
+        />
 
         <div class="card">
           <div class="row">
@@ -946,6 +1016,12 @@ watch(
       :name="item.name || ''"
       :suggestions="suggestions"
       @saved="onSuggestionsSaved"
+    />
+
+    <PlanSuggestions
+      v-model:show="showPlanSuggestion"
+      :plan="planSuggestion"
+      @saved="onPlanSaved"
     />
   </div>
 </template>

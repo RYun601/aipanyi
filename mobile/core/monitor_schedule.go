@@ -7,6 +7,7 @@ import (
 	"aipanyi/backend/db"
 	"aipanyi/backend/logger"
 	"aipanyi/backend/marketcal"
+	"aipanyi/backend/models"
 )
 
 var (
@@ -49,7 +50,31 @@ func enabledAlertMarkets() ([]string, error) {
 		Where("enabled = ?", true).
 		Select("DISTINCT market").
 		Pluck("market", &markets).Error
-	return markets, err
+	if err != nil {
+		return nil, err
+	}
+	// 计划的量化情景同样需要后台服务在对应市场时段运行：即使没有启用的提醒，
+	// 只要有待执行的计划，也要把它的市场纳入监控窗口。
+	var planCodes []string
+	if err := db.Dao.Model(&models.DailyOperationPlan{}).
+		Where("enable_alert = ? AND status IN ?", true, []string{"pending", "executing"}).
+		Select("DISTINCT stock_code").
+		Pluck("stock_code", &planCodes).Error; err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(markets))
+	for _, market := range markets {
+		seen[market] = true
+	}
+	for _, code := range planCodes {
+		market := marketOf(code)
+		if market == "" || seen[market] {
+			continue
+		}
+		seen[market] = true
+		markets = append(markets, market)
+	}
+	return markets, nil
 }
 
 func refreshMonitorSchedule() {
