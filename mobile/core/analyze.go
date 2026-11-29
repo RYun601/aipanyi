@@ -21,6 +21,13 @@ const (
 	analysisPromptPosition int64 = -2
 )
 
+// analysisNewsRules 约束模型如何使用本机抓取的资讯上下文，避免把旧记忆或传闻当新闻。
+const analysisNewsRules = `【资讯使用规则】
+上下文中的「资讯上下文」来自本机抓取，可能不完整：
+1. 涉及新闻、政策、消息时，只能引用其中列出的日期、来源和标题；没有列出的消息不要编造。
+2. 用户提到的某条新闻不在上下文中时，明确回答“本机资讯源未抓到这条”，并建议重试或粘贴链接/正文，不得用训练记忆代替。
+3. 政策原文以来源链接为准，区分“官方发布”和“媒体报道”，不把传闻当事实。`
+
 const defaultAnalysisSystemPromptNeutral = `你是一位严谨的 A 股分析师，擅长基于行情和 K 线给出可执行的交易策略。
 要求：
 1. 只基于给定数据分析，不编造行情、财务或消息数据。
@@ -203,12 +210,18 @@ func (a *mobileApp) runAnalysis(ctx context.Context, runID, code, name string, a
 	}
 	logger.SugaredLogger.Infof("mobile analysis: portfolio positions=%d currentIncluded=%v", portfolioCount, currentIncluded)
 
+	newsContext := ""
+	if settings.NewsContext {
+		newsContext = data.BuildAnalysisContextMarkdown(code, name, 12*time.Second, true)
+		logger.SugaredLogger.Infof("mobile analysis: news context len=%d", len(newsContext))
+	}
+
 	repl := analysisTemplateReplacer(name, code, price, cost, volume, currentIncluded)
 	settingConfig := data.GetSettingConfig()
 	systemPrompt := buildAnalysisSystemPrompt(settings, repl, withPosition, promptID)
-	systemPrompt = strings.TrimSpace(systemPrompt) + "\n\n" + analysismemory.Rules
+	systemPrompt = strings.TrimSpace(systemPrompt) + "\n\n" + analysismemory.Rules + "\n\n" + analysisNewsRules
 	dataBlock := buildAnalysisDataBlock(name, code, price, cost, volume, currentIncluded)
-	userPrompt := buildAnalysisUserPrompt(repl, dataBlock, kline, withPosition, portfolioBlock, question, settingConfig.QuestionTemplate)
+	userPrompt := buildAnalysisUserPrompt(repl, dataBlock, kline, withPosition, portfolioBlock, question, settingConfig.QuestionTemplate, newsContext)
 	if block := buildAnalysisMemoryBlock(code, time.Now(), klineRows); block != "" {
 		userPrompt = block + "\n\n" + userPrompt
 		logger.SugaredLogger.Infof("mobile analysis: memory block len=%d", len(block))
@@ -357,7 +370,7 @@ func buildAnalysisSystemPrompt(settings mobileSettings, repl *strings.Replacer, 
 	return defaultAnalysisSystemPromptNeutral
 }
 
-func buildAnalysisUserPrompt(repl *strings.Replacer, dataBlock, kline string, withPosition bool, portfolioBlock, questionOverride, settingQuestion string) string {
+func buildAnalysisUserPrompt(repl *strings.Replacer, dataBlock, kline string, withPosition bool, portfolioBlock, questionOverride, settingQuestion, newsContext string) string {
 	custom := strings.TrimSpace(questionOverride)
 	if custom == "" {
 		custom = strings.TrimSpace(settingQuestion)
@@ -383,6 +396,9 @@ func buildAnalysisUserPrompt(repl *strings.Replacer, dataBlock, kline string, wi
 	out := dataBlock + "\n\n"
 	if withPosition && strings.TrimSpace(portfolioBlock) != "" {
 		out += portfolioBlock + "\n\n"
+	}
+	if strings.TrimSpace(newsContext) != "" {
+		out += newsContext + "\n\n"
 	}
 	out += question
 	if !withPosition && custom != "" {

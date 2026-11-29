@@ -587,6 +587,15 @@ onMounted(load)
                 <van-switch v-model="settings.autoExtractAlerts" size="22px" />
               </template>
             </van-cell>
+            <van-cell
+              title="分析时带上资讯"
+              label="政策、市场/个股新闻、投资者互动、宏观、财报；首次约多 5–10 秒"
+              center
+            >
+              <template #right-icon>
+                <van-switch v-model="settings.newsContext" size="22px" />
+              </template>
+            </van-cell>
             <van-cell title="发送系统通知" center>
               <template #right-icon>
                 <van-switch v-model="settings.pushEnabled" size="22px" />

@@ -71,6 +71,7 @@ type mobileSettings struct {
 	EnableTools       bool
 	Thinking          bool
 	PushEnabled       bool
+	NewsContext       bool   `gorm:"not null;default:true"`
 	TradeFeeRate      string `gorm:"not null;default:''"`
 	TradeFeeRulesJSON string `gorm:"not null;default:''"`
 }
@@ -221,6 +222,7 @@ type mobileSettingsDTO struct {
 	EnableTools       bool          `json:"enableTools"`
 	Thinking          bool          `json:"thinking"`
 	PushEnabled       bool          `json:"pushEnabled"`
+	NewsContext       bool          `json:"newsContext"`
 	TradeFeeRate      string        `json:"tradeFeeRate"`
 	TradeFeeRules     tradeFeeRules `json:"tradeFeeRules"`
 }
