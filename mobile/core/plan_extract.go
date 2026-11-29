@@ -187,6 +187,8 @@ func savePlanDTO(dto *planDTO) (uint, error) {
 	if err := db.Dao.Create(&plan).Error; err != nil {
 		return 0, err
 	}
+	// 计划会改变监控市场（没有启用提醒时也要按计划开窗），保存后立刻重算调度。
+	scheduleMonitorRefresh()
 	logger.SugaredLogger.Infof("mobile plan saved: id=%d code=%s date=%s scenarios=%d", plan.ID, code, planDate, len(scenarios))
 	return plan.ID, nil
 }
@@ -272,6 +274,8 @@ func (a *mobileApp) UpdatePlanStatus(id uint, status string) error {
 	if result.RowsAffected == 0 {
 		return errors.New("计划不存在")
 	}
+	// 计划作废/完成后，监控市场与下一次窗口可能变化。
+	scheduleMonitorRefresh()
 	return nil
 }
 
