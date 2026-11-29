@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"aipanyi/backend/analysismemory"
 	"aipanyi/backend/logger"
 	"aipanyi/backend/models"
 	"aipanyi/backend/util"
@@ -414,6 +415,8 @@ func (o *OpenAi) NewChatStream(stock, stockCode, userQuestion string, sysPromptI
 		if sysPrompt == "" {
 			sysPrompt = o.Prompt
 		}
+		// 每次分析先核对上一次结论和计划，避免跨天无声反向。
+		sysPrompt = strings.TrimSpace(sysPrompt) + "\n\n" + analysismemory.Rules
 
 		msg := []map[string]interface{}{
 			{
@@ -464,6 +467,14 @@ func (o *OpenAi) NewChatStream(stock, stockCode, userQuestion string, sysPromptI
 			msg = append(msg, map[string]interface{}{
 				"role":    "assistant",
 				"content": position.Markdown,
+			})
+		}
+
+		// 上一次分析、之后的成交和当前操作计划：放在问题之前，要求模型先核对。
+		if memory := buildAnalysisMemoryBlock(stockCode, time.Now()); memory != "" {
+			msg = append(msg, map[string]interface{}{
+				"role":    "user",
+				"content": "以下是我上一次的分析和当前交易计划（来自本机数据库），请在回答前先核对：\n\n" + memory,
 			})
 		}
 
