@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"aipanyi/backend/analysismemory"
 	"aipanyi/backend/data"
 	"aipanyi/backend/db"
 	"aipanyi/backend/logger"
@@ -191,8 +192,9 @@ func (a *mobileApp) runAnalysis(ctx context.Context, runID, code, name string, a
 	logger.SugaredLogger.Infof("mobile analysis: price=%.2f", price)
 	cost := follow.CostPrice
 	volume := follow.Volume
-	kline := quickKLine(code)
-	logger.SugaredLogger.Infof("mobile analysis: kline len=%d", len(kline))
+	klineRows := quickKLineRows(code)
+	kline := formatKLineTable(klineRows, 30)
+	logger.SugaredLogger.Infof("mobile analysis: kline len=%d", len(klineRows))
 
 	portfolioBlock := ""
 	portfolioCount := 0
@@ -204,8 +206,13 @@ func (a *mobileApp) runAnalysis(ctx context.Context, runID, code, name string, a
 	repl := analysisTemplateReplacer(name, code, price, cost, volume, currentIncluded)
 	settingConfig := data.GetSettingConfig()
 	systemPrompt := buildAnalysisSystemPrompt(settings, repl, withPosition, promptID)
+	systemPrompt = strings.TrimSpace(systemPrompt) + "\n\n" + analysismemory.Rules
 	dataBlock := buildAnalysisDataBlock(name, code, price, cost, volume, currentIncluded)
 	userPrompt := buildAnalysisUserPrompt(repl, dataBlock, kline, withPosition, portfolioBlock, question, settingConfig.QuestionTemplate)
+	if block := buildAnalysisMemoryBlock(code, time.Now(), klineRows); block != "" {
+		userPrompt = block + "\n\n" + userPrompt
+		logger.SugaredLogger.Infof("mobile analysis: memory block len=%d", len(block))
+	}
 	chatID := uuid.NewString()
 
 	logger.SugaredLogger.Infof("mobile analysis: calling AI, prompt len=%d", len(userPrompt))
@@ -612,8 +619,8 @@ func quickPrice(code string, fallback float64) float64 {
 	return fallback
 }
 
-func quickKLine(code string) string {
-	ch := make(chan string, 1)
+func quickKLineRows(code string) []data.KLineData {
+	ch := make(chan []data.KLineData, 1)
 	go func() {
 		var rows *[]data.KLineData
 		if strings.HasPrefix(code, "hk") || strings.HasPrefix(code, "gb_") || strings.HasPrefix(code, "us") {
@@ -621,27 +628,34 @@ func quickKLine(code string) string {
 		} else {
 			rows = data.NewStockDataApi().GetKLineData(code, "240", 60)
 		}
-		if rows == nil || len(*rows) == 0 {
-			ch <- ""
+		if rows == nil {
+			ch <- nil
 			return
 		}
-		list := *rows
-		start := 0
-		if len(list) > 30 {
-			start = len(list) - 30
-		}
-		var sb strings.Builder
-		sb.WriteString("|日期|开盘|最高|最低|收盘|成交量|\n|---|---|---|---|---|---|\n")
-		for _, k := range list[start:] {
-			sb.WriteString(fmt.Sprintf("|%s|%s|%s|%s|%s|%s|\n", k.Day, k.Open, k.High, k.Low, k.Close, k.Volume))
-		}
-		ch <- sb.String()
+		ch <- *rows
 	}()
 	select {
-	case s := <-ch:
-		return s
+	case rows := <-ch:
+		return rows
 	case <-time.After(8 * time.Second):
 		logger.SugaredLogger.Warnf("mobile: kline timeout for %s, continue without it", code)
+		return nil
+	}
+}
+
+// formatKLineTable 把日 K 渲染成提示词表格；limit<=0 表示全部。
+func formatKLineTable(list []data.KLineData, limit int) string {
+	if len(list) == 0 {
 		return ""
 	}
+	start := 0
+	if limit > 0 && len(list) > limit {
+		start = len(list) - limit
+	}
+	var sb strings.Builder
+	sb.WriteString("|日期|开盘|最高|最低|收盘|成交量|\n|---|---|---|---|---|---|\n")
+	for _, k := range list[start:] {
+		sb.WriteString(fmt.Sprintf("|%s|%s|%s|%s|%s|%s|\n", k.Day, k.Open, k.High, k.Low, k.Close, k.Volume))
+	}
+	return sb.String()
 }
