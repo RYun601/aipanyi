@@ -486,7 +486,7 @@ func (o *OpenAi) NewChatStream(stock, stockCode, userQuestion string, sysPromptI
 		}
 
 		wg := &sync.WaitGroup{}
-		wg.Add(8)
+		wg.Add(9)
 
 		var msgMu sync.Mutex
 		sealed := false
@@ -708,6 +708,23 @@ func (o *OpenAi) NewChatStream(stock, stockCode, userQuestion string, sysPromptI
 			appendMsg(map[string]interface{}{
 				"role":    "assistant",
 				"content": newsText.String(),
+			})
+		}()
+
+		// 政策新闻：桌面端以前只能靠 Agent 工具主动查，这里和移动端一样自动带上。
+		go func() {
+			defer wg.Done()
+			block := BuildPolicyNewsMarkdown(time.Now(), 8*time.Second)
+			if strings.TrimSpace(block) == "" {
+				return
+			}
+			appendMsg(map[string]interface{}{
+				"role":    "user",
+				"content": "政策新闻",
+			})
+			appendMsg(map[string]interface{}{
+				"role":    "assistant",
+				"content": block,
 			})
 		}()
 

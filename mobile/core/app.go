@@ -478,6 +478,7 @@ func (a *mobileApp) SaveMobileSettings(s mobileSettingsDTO) (string, error) {
 	cur.EnableTools = s.EnableTools
 	cur.Thinking = s.Thinking
 	cur.PushEnabled = s.PushEnabled
+	cur.NewsContext = s.NewsContext
 	if err := saveMobileSettings(cur); err != nil {
 		return "", err
 	}

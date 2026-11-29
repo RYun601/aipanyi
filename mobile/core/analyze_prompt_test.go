@@ -45,6 +45,7 @@ func TestBuildAnalysisUserPromptUsesQuestionOverride(t *testing.T) {
 		"",
 		"结合 {{stockName}} 的持仓给出止损位",
 		"设置里的旧问题",
+		"",
 	)
 	if !strings.Contains(got, "结合 赛力斯 的持仓给出止损位") {
 		t.Fatalf("override question missing: %q", got)
@@ -56,7 +57,7 @@ func TestBuildAnalysisUserPromptUsesQuestionOverride(t *testing.T) {
 
 func TestBuildAnalysisUserPromptFallsBackToSettingQuestion(t *testing.T) {
 	repl := strings.NewReplacer("{{stockName}}", "赛力斯")
-	got := buildAnalysisUserPrompt(repl, "DATA", "", true, "", "", "分析 {{stockName}} 的趋势")
+	got := buildAnalysisUserPrompt(repl, "DATA", "", true, "", "", "分析 {{stockName}} 的趋势", "")
 	if !strings.Contains(got, "分析 赛力斯 的趋势") {
 		t.Fatalf("setting question missing: %q", got)
 	}
@@ -64,18 +65,30 @@ func TestBuildAnalysisUserPromptFallsBackToSettingQuestion(t *testing.T) {
 
 func TestBuildAnalysisUserPromptUsesDefaultWhenQuestionEmpty(t *testing.T) {
 	repl := strings.NewReplacer("{{stockName}}", "赛力斯", "{{stockCode}}", "sh601127")
-	got := buildAnalysisUserPrompt(repl, "DATA", "", false, "", "", "")
+	got := buildAnalysisUserPrompt(repl, "DATA", "", false, "", "", "", "")
 	if !strings.Contains(got, "请基于当前价和近 30 日 K 线分析 赛力斯") {
 		t.Fatalf("default question missing: %q", got)
 	}
 }
 
 func TestAnalysisPromptRequestsExplicitOrderBookConditions(t *testing.T) {
-	got := buildAnalysisUserPrompt(strings.NewReplacer(), "行情", "", false, "", "只分析突破条件", "")
+	got := buildAnalysisUserPrompt(strings.NewReplacer(), "行情", "", false, "", "只分析突破条件", "", "")
 	for _, condition := range []string{"买盘占优", "卖盘占优", "最低量比", "五档挂单量偏向阈值"} {
 		if !strings.Contains(got, condition) {
 			t.Errorf("analysis prompt is missing %q", condition)
 		}
+	}
+}
+
+func TestBuildAnalysisUserPromptIncludesNewsContext(t *testing.T) {
+	repl := strings.NewReplacer("{{stockName}}", "赛力斯")
+	news := "## 资讯上下文\n- 2026-11-27 证监会：国务院常务会议：促进资本市场平稳健康发展"
+	got := buildAnalysisUserPrompt(repl, "DATA", "", false, "", "", "", news)
+	if !strings.Contains(got, "国务院常务会议：促进资本市场平稳健康发展") {
+		t.Fatalf("news context missing: %q", got)
+	}
+	if strings.Index(got, "资讯上下文") > strings.Index(got, "请基于当前价") {
+		t.Fatalf("news context should be before the question: %q", got)
 	}
 }
 

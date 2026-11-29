@@ -29,6 +29,7 @@ func loadMobileSettings() mobileSettings {
 		EnableTools:       true,
 		Thinking:          false,
 		PushEnabled:       true,
+		NewsContext:       true,
 	}
 	if configs := data.GetSettingConfig().AiConfigs; len(configs) > 0 {
 		s.DefaultAIConfigID = int64(configs[0].ID)
@@ -153,6 +154,7 @@ func settingsDTO(s mobileSettings) mobileSettingsDTO {
 		EnableTools:       s.EnableTools,
 		Thinking:          s.Thinking,
 		PushEnabled:       s.PushEnabled,
+		NewsContext:       s.NewsContext,
 		TradeFeeRate:      s.TradeFeeRate,
 		TradeFeeRules:     readTradeFeeRules(s),
 	}

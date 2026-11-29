@@ -161,6 +161,10 @@ func migrateMobile() error {
 		&analysisAlertBasis{},
 		&models.DailyOperationPlan{},
 		&models.DailyOperationPlanEvent{},
+		&models.PolicyNews{},
+		&models.Telegraph{},
+		&models.TelegraphTags{},
+		&models.Tags{},
 	); err != nil {
 		return err
 	}
