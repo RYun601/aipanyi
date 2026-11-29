@@ -9,6 +9,9 @@ import android.content.Context
  * 方法名按 Java 习惯转成 lowerCamelCase：notify / updateMonitorStatus。
  */
 class AppNotifier(private val context: Context) : mobilecore.Notifier {
+    private var lastStatusAt = 0L
+    private var lastStatusActive = -1
+
     override fun notify(title: String, body: String, payload: String) {
         NotificationHelper.notifyPriceAlert(context, title, body, payload)
     }
@@ -20,6 +23,13 @@ class AppNotifier(private val context: Context) : mobilecore.Notifier {
             .putInt(KEY_ACTIVE, active)
             .apply()
         NotificationHelper.updateOngoing(context, active)
+        // 心跳写进状态文件，进程被系统强杀后界面靠它判断“上次监控被中断”。
+        val now = System.currentTimeMillis()
+        if (active != lastStatusActive || now - lastStatusAt >= STATUS_INTERVAL_MS) {
+            lastStatusActive = active
+            lastStatusAt = now
+            MonitorStatusStore.patch(context) { it.copy(heartbeatAt = now, activeAlerts = active) }
+        }
     }
 
     override fun updateMonitorSchedule(startMs: Long, endMs: Long, nextStartMs: Long) {
@@ -32,6 +42,7 @@ class AppNotifier(private val context: Context) : mobilecore.Notifier {
     }
 
     companion object {
+        private const val STATUS_INTERVAL_MS = 30_000L
         const val PREFS = "aipanyi"
         const val KEY_ACTIVE = "active_alerts"
         const val KEY_URL = "local_url"

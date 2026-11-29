@@ -2,8 +2,11 @@ package com.aipanyi.mobile
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
@@ -11,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.View
@@ -26,6 +30,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
@@ -489,7 +494,86 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    /**
+     * 设置页用的后台监控状态。跨进程从 `:monitor` 进程写的状态文件读，
+     * 再叠加通知/电池/精确闹钟这些本进程能直接查的项。
+     */
+    fun monitorStatusJson(): String {
+        val now = System.currentTimeMillis()
+        val status = MonitorStatusStore.read(this)
+        val stale = status != null && status.running && now - status.heartbeatAt > MonitorStatusStore.STALE_MS
+        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return JSONObject().apply {
+            put("now", now)
+            put("hasStatus", status != null)
+            put("notifications", NotificationHelper.notificationsEnabled(this@MainActivity))
+            put("ignoringBattery", power.isIgnoringBatteryOptimizations(packageName))
+            put("exactAlarms", MonitorScheduler.canScheduleExactAlarms(this@MainActivity))
+            if (status != null) {
+                put("running", status.running)
+                put("stale", stale)
+                put("startedAt", status.startedAt)
+                put("heartbeatAt", status.heartbeatAt)
+                put("activeAlerts", status.activeAlerts)
+                put("inWindow", status.inWindow(now))
+                put("windowStart", status.windowStart)
+                put("windowEnd", status.windowEnd)
+                put("nextStartAt", status.nextStartAt(now))
+                put("stoppedAt", status.stoppedAt)
+                put("stoppedReason", status.stoppedReason)
+                val interrupted = status.interruptedAt
+                put(
+                    "interruptedAt",
+                    if (interrupted > 0 && now - interrupted <= INTERRUPT_NOTICE_MS) interrupted else 0L
+                )
+            }
+            lastMonitorExit()?.let {
+                put("exitAt", it.at)
+                put("exitLabel", it.label)
+                put("exitDetail", it.detail)
+            }
+        }.toString()
+    }
+
+    private data class MonitorExit(val at: Long, val label: String, val detail: String)
+
+    /**
+     * 最近一次 `:monitor` 进程“还在跑前台服务时被系统终止”的记录（Android 11+）。
+     * 用来把“被 PowerGenie 高耗电清理”这类原因直接说给用户听。
+     */
+    private fun lastMonitorExit(): MonitorExit? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
+        val reasons = try {
+            am.getHistoricalProcessExitReasons(packageName, 0, 8)
+        } catch (_: Throwable) {
+            return null
+        }
+        val monitorName = "$packageName:monitor"
+        val hit = reasons.firstOrNull {
+            it.processName == monitorName &&
+                it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+        } ?: return null
+        if (System.currentTimeMillis() - hit.timestamp > INTERRUPT_NOTICE_MS) return null
+        val detail = (hit.description ?: "").trim()
+        return MonitorExit(hit.timestamp, exitLabel(hit.reason, detail), detail.take(160))
+    }
+
+    private fun exitLabel(reason: Int, detail: String): String = when (reason) {
+        ApplicationExitInfo.REASON_USER_REQUESTED -> when {
+            detail.contains("remove task", true) -> "被多任务清理"
+            detail.contains("PowerGenie", true) || detail.contains("high_power", true) -> "被系统高耗电清理"
+            else -> "被系统强制停止"
+        }
+        ApplicationExitInfo.REASON_SIGNALED -> "被系统终止进程"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "被系统内存回收"
+        ApplicationExitInfo.REASON_ANR -> "无响应被终止"
+        ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE -> "进程崩溃"
+        else -> "被系统终止"
+    }
+
     companion object {
         private const val TAG = "MainActivity"
+        private const val INTERRUPT_NOTICE_MS = 7L * 24 * 60 * 60 * 1000
     }
 }

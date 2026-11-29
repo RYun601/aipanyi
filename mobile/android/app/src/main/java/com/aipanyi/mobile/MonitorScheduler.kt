@@ -12,11 +12,35 @@ import java.util.Locale
 
 internal enum class WindowAlarm { WAIT, START, RESCHEDULE, IGNORE }
 
+internal data class MonitorWindow(val start: Long, val end: Long, val next: Long)
+
 object MonitorScheduler {
     private const val REQ_START = 1001
     private const val REQ_END = 1002
     private const val START_TARGET = "registered_monitor_start"
     const val EARLY_MS = 120_000L
+
+    /** 当前保存的窗口（开始/结束/下一个窗口开始），全部来自 Go 核心最近一次下发的调度。 */
+    internal fun window(context: Context): MonitorWindow {
+        val prefs = context.getSharedPreferences(AppNotifier.PREFS, Context.MODE_PRIVATE)
+        return MonitorWindow(
+            start = prefs.getLong(AppNotifier.KEY_WINDOW_START, 0),
+            end = prefs.getLong(AppNotifier.KEY_WINDOW_END, 0),
+            next = prefs.getLong(AppNotifier.KEY_NEXT_START, 0)
+        )
+    }
+
+    /** 下一次会自动启动服务的时间；没有可用窗口时返回 0。 */
+    internal fun nextStartAt(context: Context): Long {
+        val window = window(context)
+        return nextStartAt(window.start, window.next, System.currentTimeMillis())
+    }
+
+    internal fun nextStartAt(start: Long, next: Long, now: Long): Long = when {
+        start > now -> start
+        next > now -> next
+        else -> 0
+    }
 
     internal fun startDecision(at: Long, expected: Long, end: Long, now: Long): WindowAlarm = when {
         at <= 0 || at != expected -> WindowAlarm.IGNORE
@@ -59,6 +83,9 @@ object MonitorScheduler {
             .putLong(AppNotifier.KEY_WINDOW_END, endMs)
             .putLong(AppNotifier.KEY_NEXT_START, nextStartMs)
             .apply()
+        MonitorStatusStore.patch(context) {
+            it.copy(windowStart = startMs, windowEnd = endMs, nextStart = nextStartMs)
+        }
 
         val now = System.currentTimeMillis()
         RuntimeLog.info(
@@ -86,11 +113,7 @@ object MonitorScheduler {
         val start = prefs.getLong(AppNotifier.KEY_WINDOW_START, 0)
         val next = prefs.getLong(AppNotifier.KEY_NEXT_START, 0)
         val now = maxOf(System.currentTimeMillis(), after)
-        val at = when {
-            start > now -> start
-            next > now -> next
-            else -> 0L
-        }
+        val at = nextStartAt(start, next, now)
         if (at > 0) {
             scheduleStart(context, at)
         } else {

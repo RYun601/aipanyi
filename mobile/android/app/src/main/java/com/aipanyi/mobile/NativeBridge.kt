@@ -55,4 +55,7 @@ class NativeBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun appVersion(): String = BuildConfig.VERSION_NAME
+
+    @JavascriptInterface
+    fun monitorStatus(): String = activity.monitorStatusJson()
 }

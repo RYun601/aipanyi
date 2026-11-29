@@ -16,6 +16,7 @@ object NotificationHelper {
     const val CHANNEL_MONITOR = "monitor"
     const val CHANNEL_ALERT = "price_alert"
     const val ONGOING_ID = 1001
+    private var lastOngoingText: String? = null
 
     fun ensureChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -49,7 +50,17 @@ object NotificationHelper {
             ctx, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val text = if (active > 0) "监控中 · $active 条价格提醒" else "监控中 · 暂无启用规则"
+        // 通知只说明服务为什么在跑：窗口内才是监控，窗口外只是承载界面用的本地服务。
+        val text = MonitorText.ongoingText(
+            active = active,
+            inWindow = MonitorScheduler.isInWindow(ctx),
+            nextStart = MonitorScheduler.nextStartAt(ctx),
+            now = System.currentTimeMillis()
+        )
+        if (text != lastOngoingText) {
+            lastOngoingText = text
+            RuntimeLog.info("NotificationHelper", "ongoing text=$text")
+        }
         return NotificationCompat.Builder(ctx, CHANNEL_MONITOR)
             .setSmallIcon(R.drawable.ic_stat_notify)
             .setContentTitle("AI盘译")

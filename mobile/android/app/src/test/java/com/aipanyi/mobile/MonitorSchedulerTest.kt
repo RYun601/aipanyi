@@ -20,4 +20,11 @@ class MonitorSchedulerTest {
         assertEquals(WindowAlarm.IGNORE, MonitorScheduler.startDecision(start - 1, start, end, start))
         assertEquals(WindowAlarm.RESCHEDULE, MonitorScheduler.startDecision(start, start, end, start - 120_001))
     }
+
+    @Test
+    fun nextStartUsesTheEarliestFutureBoundary() {
+        assertEquals(2_000L, MonitorScheduler.nextStartAt(2_000, 3_000, 1_000))
+        assertEquals(3_000L, MonitorScheduler.nextStartAt(500, 3_000, 1_000))
+        assertEquals(0L, MonitorScheduler.nextStartAt(500, 900, 1_000))
+    }
 }

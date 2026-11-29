@@ -60,7 +60,8 @@ const nativeState = reactive({
   isNative: false,
   notifications: false,
   ignoringBattery: false,
-  exactAlarms: false
+  exactAlarms: false,
+  monitor: null
 })
 
 const aiOptions = computed(() =>
@@ -84,6 +85,48 @@ const selectedPromptName = computed(() => {
   if (!id) return '自动（按持仓选择内置）'
   const p = [...builtinPrompts.value, ...prompts.value].find((x) => Number(x.id) === id)
   return p ? p.name : '自动（按持仓选择内置）'
+})
+
+function fmtTime(ms) {
+  if (!ms) return '-'
+  const d = new Date(ms)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** 后台服务自己写的心跳快照；浏览器里为 null。 */
+const monitor = computed(() => nativeState.monitor || null)
+const monitorTone = computed(() => {
+  const m = monitor.value
+  if (!m || !m.hasStatus) return 'idle'
+  if (m.stale) return 'down'
+  if (m.running && m.inWindow && (m.activeAlerts || 0) > 0) return 'ok'
+  if (m.interruptedAt && !m.running) return 'down'
+  return 'idle'
+})
+const monitorLabel = computed(() => {
+  const m = monitor.value
+  if (!m || !m.hasStatus) return '还没有后台运行记录'
+  if (m.stale) return `后台监控已中断，最后一次心跳 ${fmtTime(m.heartbeatAt)}`
+  if (m.running) {
+    if ((m.activeAlerts || 0) <= 0) return '本地服务运行中；当前没有启用的价格提醒'
+    return m.inWindow ? `后台监控中 · ${m.activeAlerts} 条价格提醒` : '本地服务运行中；当前非交易时段'
+  }
+  if ((m.activeAlerts || 0) <= 0) return '未监控：没有启用的价格提醒'
+  return '已暂停：等待交易时段自动启动'
+})
+const monitorNextText = computed(() => {
+  const m = monitor.value
+  return m && m.nextStartAt ? `${fmtTime(m.nextStartAt)} 自动启动` : ''
+})
+const monitorInterruptedText = computed(() => {
+  const m = monitor.value
+  if (!m || !m.interruptedAt) return ''
+  const at = fmtTime(m.interruptedAt)
+  // 系统退出记录只有和心跳中断时间对得上时才当作同一次事故的原因，避免张冠李戴。
+  const sameIncident = m.exitAt > 0 && Math.abs(m.exitAt - m.interruptedAt) <= 10 * 60 * 1000
+  const reason = sameIncident && m.exitLabel ? `（${m.exitLabel}）` : ''
+  return `上次后台监控于 ${at} 被中断${reason}，期间的价格提醒可能漏掉`
 })
 
 async function load() {
@@ -148,6 +191,7 @@ function refreshNative() {
   nativeState.notifications = native.notificationsEnabled()
   nativeState.ignoringBattery = native.isIgnoringBatteryOptimizations()
   nativeState.exactAlarms = native.canScheduleExactAlarms()
+  nativeState.monitor = native.monitorStatus()
 }
 
 async function sendTestNotification() {
@@ -561,6 +605,22 @@ onMounted(load)
           当前是浏览器预览模式；后台保活与系统通知只在 Android App 内生效。
         </div>
         <template v-else>
+          <van-cell title="监控状态" :label="monitorLabel" center>
+            <template #right-icon>
+              <span class="monitor-dot" :class="`monitor-${monitorTone}`"></span>
+            </template>
+          </van-cell>
+          <van-cell v-if="monitorNextText" title="下次自动启动" :label="monitorNextText" center />
+          <van-cell
+            v-if="monitorInterruptedText"
+            title="上次监控被中断"
+            :label="monitorInterruptedText"
+            center
+          >
+            <template #right-icon>
+              <van-button size="small" type="danger" plain @click="openAutoStart">去放开</van-button>
+            </template>
+          </van-cell>
           <van-cell title="通知权限" :label="nativeState.notifications ? '已开启' : '未开启，价格提醒无法弹出'" center>
             <template #right-icon>
               <van-button
@@ -573,7 +633,7 @@ onMounted(load)
               </van-button>
             </template>
           </van-cell>
-          <van-cell title="电池优化" :label="nativeState.ignoringBattery ? '已允许后台运行' : '未加入白名单，可能被系统清理'" center>
+          <van-cell title="电池优化" :label="nativeState.ignoringBattery ? '已加入白名单，只减少系统清理，不保证常驻' : '未加入白名单，可能被系统清理'" center>
             <template #right-icon>
               <van-button size="small" plain type="primary" @click="openBatterySettings">去设置</van-button>
             </template>
@@ -795,5 +855,21 @@ onMounted(load)
   color: var(--ap-text-2, #4b5563);
   font-size: 13px;
   line-height: 1.65;
+}
+.monitor-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #9ca3af;
+}
+.monitor-ok {
+  background: #16a34a;
+}
+.monitor-idle {
+  background: #f59e0b;
+}
+.monitor-down {
+  background: #dc2626;
 }
 </style>
