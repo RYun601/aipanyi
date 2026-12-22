@@ -79,7 +79,10 @@ object NotificationHelper {
     }
 
     fun notifyPriceAlert(ctx: Context, title: String, body: String, payload: String) {
-        val eventId = payload.substringAfter('|', "").toLongOrNull() ?: 0L
+        val target = NotificationTargetParser.parse(payload)
+        val targetKind = target.kind
+        val eventId = target.eventId
+        val stockCode = target.stockCode
         if (!notificationsEnabled(ctx)) {
             RuntimeLog.info("NotificationHelper", "alert event=$eventId result=permission_disabled")
             return
@@ -87,8 +90,9 @@ object NotificationHelper {
         ensureChannels(ctx)
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("stock_code", payload.substringBefore('|'))
+            putExtra("stock_code", stockCode)
             putExtra("alert_event_id", eventId)
+            putExtra("target_kind", targetKind)
         }
         val pi = PendingIntent.getActivity(
             ctx, payload.hashCode(), intent,

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -43,6 +42,7 @@ func configureAlertMode(tx *gorm.DB, a *priceAlert, in alertDTO, quote alerts.Qu
 	if a.Mode == "" && a.Source != "ai" {
 		a.Mode = "price"
 	}
+	a.RequiresPosition = a.RequiresPosition || alertRequiresPosition(a.Note)
 	switch a.Mode {
 	case "price":
 		a.Phase, a.BookSide, a.MinVolumeRatio, a.MinBookBias = "intraday", "", 0, 0
@@ -56,26 +56,8 @@ func configureAlertMode(tx *gorm.DB, a *priceAlert, in alertDTO, quote alerts.Qu
 		if math.IsNaN(a.MinVolumeRatio) || math.IsInf(a.MinVolumeRatio, 0) || math.IsNaN(a.MinBookBias) || math.IsInf(a.MinBookBias, 0) {
 			return errAlertConditions
 		}
-		// 分析时若还没有期初持仓账本，携带的版本号是 0：这条建议没有可绑定
-		// 的版本，按不依赖持仓的规则保存，而不是挡回让用户先去核对期初持仓。
-		emptyBasis := in.PositionRevision != nil && *in.PositionRevision <= 0
-		if in.UsePosition && !emptyBasis {
-			position, err := readTradePosition(tx, a.StockCode)
-			if err != nil {
-				return err
-			}
-			if position.Revision == 0 {
-				// 旧分析绑定的期初账本已经不存在（例如重装/重置后），没有可校验的
-				// 版本，按不依赖持仓保存；手动规则明确要求绑定持仓时仍要求先建账本。
-				if in.PositionRevision == nil {
-					return errTradeBaseline
-				}
-			} else {
-				if in.PositionRevision != nil && *in.PositionRevision != position.Revision {
-					return errAlertStalePosition
-				}
-				a.PositionRevision = &position.Revision
-			}
+		if err := configureAlertPositionDependency(tx, a, in); err != nil {
+			return err
 		}
 		a.NeedsReview = a.Phase == "close" || !a.strategyRule(time.Minute).Valid()
 		if a.Phase == "close" {
@@ -86,6 +68,61 @@ func configureAlertMode(tx *gorm.DB, a *priceAlert, in alertDTO, quote alerts.Qu
 		}
 	default:
 		return errAlertMode
+	}
+	if a.Mode == "price" {
+		if err := configureAlertPositionDependency(tx, a, in); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func configureAlertPositionDependency(tx *gorm.DB, a *priceAlert, in alertDTO) error {
+	wantsPosition := a.RequiresPosition || in.UsePosition || (in.PositionRevision != nil && *in.PositionRevision > 0)
+	if !wantsPosition {
+		return nil
+	}
+	a.RequiresPosition = true
+	position, err := readTradePosition(tx, a.StockCode)
+	if err != nil {
+		return err
+	}
+	if position.Quantity <= 0 {
+		a.Enabled = false
+		a.NeedsReview = true
+		return errAlertStalePosition
+	}
+	bind := in.UsePosition || (in.PositionRevision != nil && *in.PositionRevision > 0) ||
+		(a.RequiresPosition && strings.TrimSpace(in.Source) != "ai")
+	if !bind {
+		a.Enabled = false
+		a.NeedsReview = true
+		return nil
+	}
+	if position.Revision <= 0 {
+		return errTradeBaseline
+	}
+	if in.PositionRevision != nil && *in.PositionRevision > 0 && *in.PositionRevision != position.Revision {
+		return errAlertStalePosition
+	}
+	revision := position.Revision
+	a.PositionRevision = &revision
+	return nil
+}
+
+func alertHoldingEligible(tx *gorm.DB, a priceAlert) error {
+	if !a.RequiresPosition && a.PositionRevision == nil {
+		return nil
+	}
+	position, err := readTradePosition(tx, a.StockCode)
+	if err != nil {
+		return err
+	}
+	if position.Quantity <= 0 || position.Revision <= 0 {
+		return errAlertStalePosition
+	}
+	if a.PositionRevision == nil || *a.PositionRevision != position.Revision {
+		return errAlertStalePosition
 	}
 	return nil
 }
@@ -100,14 +137,8 @@ func canEnableStrategy(tx *gorm.DB, a priceAlert, quote alerts.QuoteSnapshot) er
 	if !a.strategyRule(time.Minute).Valid() {
 		return errAlertConditions
 	}
-	if a.PositionRevision != nil {
-		position, err := readTradePosition(tx, a.StockCode)
-		if err != nil {
-			return err
-		}
-		if position.Revision != *a.PositionRevision {
-			return errAlertReview
-		}
+	if err := alertHoldingEligible(tx, a); err != nil {
+		return errAlertReview
 	}
 	if quote.At.IsZero() || quote.VolumeRatio == nil || quote.BookBias == nil || quote.Price <= 0 {
 		return errAlertCoverage
@@ -239,12 +270,19 @@ func persistStrategyDecision(a priceAlert, decision alerts.Decision, now time.Ti
 	}
 	event := newAlertEvent(a, decision.Evidence.Price, now)
 	event.Batch, event.Evidence = batch, string(evidence)
+	if raw, err := json.Marshal(ruleSnapshotFromAlert(a, decision.State.Status, decision.State.Reason)); err == nil {
+		event.RuleSnapshot = string(raw)
+	}
 	return persistAlertEvaluation(a, updates, &event)
 }
 
 func newAlertEvent(a priceAlert, price float64, now time.Time) priceAlertEvent {
-	return priceAlertEvent{AlertID: a.ID, StockCode: a.StockCode, StockName: a.StockName, Price: price,
+	event := priceAlertEvent{AlertID: a.ID, StockCode: a.StockCode, StockName: a.StockName, Price: price,
 		Threshold: a.Price, Direction: a.Direction, TriggeredAt: now.UTC(), Mode: a.Mode, RuleRevision: a.Revision}
+	if raw, err := json.Marshal(ruleSnapshotFromAlert(a, "touched", "")); err == nil {
+		event.RuleSnapshot = string(raw)
+	}
+	return event
 }
 
 func persistAlertEvaluation(a priceAlert, updates map[string]any, event *priceAlertEvent) (*priceAlertEvent, error) {
@@ -252,10 +290,13 @@ func persistAlertEvaluation(a priceAlert, updates map[string]any, event *priceAl
 	defer portfolioWriteMu.Unlock()
 	applied := false
 	err := db.Dao.Transaction(func(tx *gorm.DB) error {
-		if a.PositionRevision != nil {
+		if a.RequiresPosition || a.PositionRevision != nil {
 			position, err := readTradePosition(tx, a.StockCode)
-			if err != nil || position.Revision != *a.PositionRevision {
+			if err != nil {
 				return err
+			}
+			if position.Quantity <= 0 || a.PositionRevision == nil || position.Revision != *a.PositionRevision {
+				return errAlertStalePosition
 			}
 		}
 		if event != nil {
@@ -288,7 +329,7 @@ func publishAlertEvents(events []priceAlertEvent, title, body string) string {
 	if !loadMobileSettings().PushEnabled {
 		return "push_disabled"
 	}
-	return notifyDevice(title, body, last.StockCode+"|"+strconv.FormatUint(uint64(last.ID), 10))
+	return notifyDevice(title, body, triggerNotificationPayload("alert", last.ID, last.StockCode))
 }
 
 func (e *alertEngine) publishStrategyBatch(events []priceAlertEvent) string {
@@ -331,6 +372,8 @@ func getAlertContext(code string, id int64) (alertContextDTO, error) {
 	for _, row := range rows {
 		item := alertEventDTOFromModel(row)
 		rule := rules[row.AlertID]
+		_, ruleExists := rules[row.AlertID]
+		item.RuleState = alertEventRuleState(row, rule, ruleExists)
 		item.CurrentStatus = currentAlertEventStatus(row, rule, now, maxAge)
 		if item.CurrentStatus != "invalidated" && row.Mode == "strategy" && marketcal.IsMonitorTradingTime(ctx, rule.Market, now) {
 			state := alerts.StrategyState{Latched: true}

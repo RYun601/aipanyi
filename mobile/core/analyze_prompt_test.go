@@ -138,7 +138,14 @@ func TestListAnalysisPromptsIncludesSavedTemplates(t *testing.T) {
 		mobileSettings{DefaultPromptID: analysisPromptPosition},
 		strings.NewReplacer(), false, 0,
 	)
+	if position != defaultAnalysisSystemPromptNeutral {
+		t.Fatalf("position prompt must be neutralized when holdings are off: %q", position)
+	}
+	position = buildAnalysisSystemPrompt(
+		mobileSettings{DefaultPromptID: analysisPromptPosition},
+		strings.NewReplacer(), true, 0,
+	)
 	if position != defaultAnalysisSystemPromptPosition {
-		t.Fatalf("builtin position default not used: %q", position)
+		t.Fatalf("builtin position prompt not used while holdings are on: %q", position)
 	}
 }

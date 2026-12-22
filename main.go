@@ -11,6 +11,7 @@ import (
 	log "aipanyi/backend/logger"
 	"aipanyi/backend/machineid"
 	"aipanyi/backend/models"
+	planpkg "aipanyi/backend/plans"
 	"os"
 	"runtime/debug"
 	"strings"
@@ -322,6 +323,9 @@ func AutoMigrate() {
 	db.Dao.AutoMigrate(&models.PromptBacktestTask{})
 	db.Dao.AutoMigrate(&models.PromptBacktestPick{})
 	db.Dao.AutoMigrate(&models.SignalRecord{})
+	if err := planpkg.MigrateLegacyPlans(db.Dao); err != nil {
+		log.SugaredLogger.Warnf("migrate legacy plan position policy failed: %v", err)
+	}
 
 	//updateMultipleModel()
 

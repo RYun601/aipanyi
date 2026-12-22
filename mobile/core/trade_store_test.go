@@ -11,6 +11,7 @@ import (
 
 	"aipanyi/backend/data"
 	"aipanyi/backend/db"
+	"aipanyi/backend/models"
 )
 
 func setupTradeTestDB(t *testing.T) {
@@ -21,7 +22,7 @@ func setupTradeTestDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	if err := db.Dao.AutoMigrate(&data.FollowedStock{}, &priceAlert{}, &priceAlertEvent{}, &tradeEntry{}, &tradePosition{}, &tradeDraft{}); err != nil {
+	if err := db.Dao.AutoMigrate(&data.FollowedStock{}, &priceAlert{}, &priceAlertEvent{}, &tradeEntry{}, &tradePosition{}, &tradeDraft{}, &models.DailyOperationPlan{}, &models.DailyOperationPlanEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Dao.Create(&data.FollowedStock{StockCode: "sh600000", Name: "测试", Volume: 100, CostPrice: 10}).Error; err != nil {

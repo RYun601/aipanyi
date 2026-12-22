@@ -70,6 +70,9 @@ func TestAlertEngineGroupsStrategyNotifications(t *testing.T) {
 	if got := engine.tick(context.Background(), 30*time.Second); got != 2 || len(notifier.payloads) != 1 {
 		t.Fatalf("confirmed rules = %d, notifications = %v", got, notifier.payloads)
 	}
+	if !strings.HasPrefix(notifier.payloads[0], "v2|alert|") {
+		t.Fatalf("notification lost typed event identity: %q", notifier.payloads[0])
+	}
 	var events []priceAlertEvent
 	if err := db.Dao.Order("id").Find(&events).Error; err != nil || len(events) != 2 ||
 		events[0].Batch == "" || events[0].Batch != events[1].Batch || events[1].evidence() == nil {

@@ -82,13 +82,13 @@ func MonitorDailyOperationPlan(a *App) {
 			continue
 		}
 		for _, p := range affectedPlans {
-			monitorPlanPrice(a, p, currentPrice)
+			monitorPlanPrice(a, p, currentPrice, data.NewStockDataApi().GetFollowedStockByStockCode(code).Volume)
 		}
 	}
 }
 
 // monitorPlanPrice 对单个计划的所有情景进行价格监控
-func monitorPlanPrice(a *App, p *models.DailyOperationPlan, currentPrice float64) {
+func monitorPlanPrice(a *App, p *models.DailyOperationPlan, currentPrice float64, currentQuantity int64) {
 	var scenarios []models.OperationScenario
 	if err := json.Unmarshal([]byte(p.Scenarios), &scenarios); err != nil || len(scenarios) == 0 {
 		return
@@ -97,6 +97,9 @@ func monitorPlanPrice(a *App, p *models.DailyOperationPlan, currentPrice float64
 	channels := parseNotifyChannels(p.NotifyChannels)
 
 	for idx, sc := range scenarios {
+		if !planpkg.ScenarioEligible(sc, currentQuantity, planpkg.DesktopPositionRevision) {
+			continue
+		}
 		scenarioLabel := fmt.Sprintf("情景%d", idx+1)
 		if sc.Title != "" {
 			scenarioLabel = sc.Title
@@ -113,7 +116,7 @@ func monitorPlanPrice(a *App, p *models.DailyOperationPlan, currentPrice float64
 					p.StockName, p.StockCode, currentPrice, sc.StopLossPriceNum, scenarioLabel)
 				a.sendPlanNotification(channels, title, content, plain)
 				a.updateAlertSentTime(key)
-				recordPlanEvent(*p, idx, scenarioLabel, planpkg.AlertStopLoss, currentPrice)
+				recordPlanEvent(*p, idx, scenarioLabel, sc, planpkg.AlertStopLoss, currentPrice)
 			}
 			continue // 已止损则不再判断该情景的其他条件
 		}
@@ -135,7 +138,7 @@ func monitorPlanPrice(a *App, p *models.DailyOperationPlan, currentPrice float64
 					orDefault(sc.Action, "—"), orDefault(sc.Position, "—"))
 				a.sendPlanNotification(channels, title, content, plain)
 				a.updatePriceAtAlertReset(key, currentPrice)
-				recordPlanEvent(*p, idx, scenarioLabel, planpkg.AlertTrigger, currentPrice)
+					recordPlanEvent(*p, idx, scenarioLabel, sc, planpkg.AlertTrigger, currentPrice)
 			}
 		} else if sc.TriggerPriceMin > 0 && sc.TriggerPriceMax > 0 {
 			// 价格离开触发区间，重置状态以便下次重新进入时再次推送
@@ -157,7 +160,7 @@ func monitorPlanPrice(a *App, p *models.DailyOperationPlan, currentPrice float64
 					p.StockName, p.StockCode, currentPrice, tRange)
 				a.sendPlanNotification(channels, title, content, plain)
 				a.updateAlertSentTime(key)
-				recordPlanEvent(*p, idx, scenarioLabel, planpkg.AlertTarget1, currentPrice)
+					recordPlanEvent(*p, idx, scenarioLabel, sc, planpkg.AlertTarget1, currentPrice)
 			}
 		}
 
@@ -173,15 +176,18 @@ func monitorPlanPrice(a *App, p *models.DailyOperationPlan, currentPrice float64
 					p.StockName, p.StockCode, currentPrice, tRange)
 				a.sendPlanNotification(channels, title, content, plain)
 				a.updateAlertSentTime(key)
-				recordPlanEvent(*p, idx, scenarioLabel, planpkg.AlertTarget2, currentPrice)
+					recordPlanEvent(*p, idx, scenarioLabel, sc, planpkg.AlertTarget2, currentPrice)
 			}
 		}
 	}
 }
 
 // recordPlanEvent 持久化计划触发，供分析时核对「已触发未执行」。同一天同类型只记一次。
-func recordPlanEvent(plan models.DailyOperationPlan, scenarioIndex int, scenarioTitle, alertType string, price float64) {
-	if _, err := planpkg.RecordEvent(db.Dao, plan, scenarioIndex, scenarioTitle, alertType, price, time.Now()); err != nil {
+func recordPlanEvent(plan models.DailyOperationPlan, scenarioIndex int, scenarioTitle string, scenario models.OperationScenario, alertType string, price float64) {
+	if scenario.Title == "" {
+		scenario.Title = scenarioTitle
+	}
+	if _, _, err := planpkg.RecordEventWithScenario(db.Dao, plan, scenarioIndex, scenario, alertType, price, time.Now()); err != nil {
 		logger.SugaredLogger.Warnf("record plan event failed: plan=%d scenario=%d type=%s: %v",
 			plan.ID, scenarioIndex, alertType, err)
 	}

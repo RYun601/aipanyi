@@ -31,7 +31,8 @@ func alertDTOFromModel(a priceAlert) alertDTO {
 		Mode:      a.Mode, Phase: a.Phase, NeedsReview: a.NeedsReview,
 		MinVolumeRatio: a.MinVolumeRatio, BookSide: a.BookSide, MinBookBias: a.MinBookBias,
 		PositionRevision: a.PositionRevision, UsePosition: a.PositionRevision != nil,
-		Status: a.strategyState().Status, Reason: a.strategyState().Reason,
+		RequiresPosition: a.RequiresPosition,
+		Status:           a.strategyState().Status, Reason: a.strategyState().Reason,
 		LastState:    a.LastState,
 		TriggerCount: int64(a.TriggerCount),
 		CreatedAt:    a.CreatedAt.Format("2006-01-02 15:04:05"),
@@ -43,6 +44,7 @@ func alertDTOFromModel(a priceAlert) alertDTO {
 }
 
 func alertEventDTOFromModel(e priceAlertEvent) alertEventDTO {
+	snapshot := snapshotFromEvent(e)
 	return alertEventDTO{
 		ID:        int64(e.ID),
 		AlertID:   int64(e.AlertID),
@@ -52,7 +54,9 @@ func alertEventDTOFromModel(e priceAlertEvent) alertEventDTO {
 		Threshold: e.Threshold,
 		Direction: e.Direction,
 		Mode:      e.Mode, Evidence: e.evidence(),
-		TriggeredAt: e.TriggeredAt.In(alertQuoteZone).Format("2006-01-02 15:04:05"),
+		TriggeredAt:  e.TriggeredAt.In(alertQuoteZone).Format("2006-01-02 15:04:05"),
+		RuleSnapshot: &snapshot,
+		Batch:        e.Batch,
 	}
 }
 
@@ -315,6 +319,7 @@ func writeAlertTx(tx *gorm.DB, in alertDTO, quote alerts.QuoteSnapshot) (a price
 		"book_side": a.BookSide, "min_book_bias": a.MinBookBias, "needs_review": a.NeedsReview,
 		"strategy_state": "", "initial_notify": false, "revision": existing.Revision + 1,
 		"position_revision": a.PositionRevision,
+		"requires_position": a.RequiresPosition,
 	}).Error
 }
 
@@ -402,6 +407,9 @@ func writeAlertEnabled(id int64, enabled bool) error {
 			return nil
 		}
 		if enabled {
+			if err := alertHoldingEligible(tx, a); err != nil {
+				return err
+			}
 			if a.StockCode != quoteCode {
 				quote = alerts.QuoteSnapshot{}
 			}
@@ -440,7 +448,9 @@ func listAlertEvents(limit int) []alertEventDTO {
 	for _, e := range rows {
 		item := alertEventDTOFromModel(e)
 		if rules != nil {
+			rule, exists := rules[e.AlertID]
 			item.CurrentStatus = currentAlertEventStatus(e, rules[e.AlertID], now, maxAge)
+			item.RuleState = alertEventRuleState(e, rule, exists)
 		}
 		out = append(out, item)
 	}

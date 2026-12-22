@@ -53,6 +53,59 @@ func TestMatchesUsesQuantitativeLevels(t *testing.T) {
 	}
 }
 
+func TestScenarioPositionPolicyKeepsObservationAndReentry(t *testing.T) {
+	cases := []struct {
+		name string
+		sc   models.OperationScenario
+		want bool
+	}{
+		{name: "observe", sc: models.OperationScenario{ActionType: "observe", Action: "继续观察"}, want: false},
+		{name: "fresh buy", sc: models.OperationScenario{ActionType: "buy", Action: "回踩后重新买入"}, want: false},
+		{name: "add position", sc: models.OperationScenario{ActionType: "buy", Action: "突破后加仓"}, want: true},
+		{name: "reduce", sc: models.OperationScenario{ActionType: "reduce", Action: "减仓一半"}, want: true},
+		{name: "clear", sc: models.OperationScenario{Action: "跌破后清仓剩余"}, want: true},
+		{name: "stop loss", sc: models.OperationScenario{ActionType: "stop_loss"}, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ScenarioRequiresPosition(tc.sc); got != tc.want {
+				t.Fatalf("requires position = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestApplyHoldingPolicyBindsOnlyWhenHeldAndInvalidatesAfterClear(t *testing.T) {
+	wantFalse := false
+	scenarios := []models.OperationScenario{
+		{ActionType: "observe", Action: "继续观察", RequiresPosition: &wantFalse},
+		{ActionType: "reduce", Action: "反弹减仓", PositionRevision: 99},
+	}
+	ApplyHoldingPolicy(scenarios, 100, 7, true)
+	if !ScenarioEligible(scenarios[1], 100, 7) || scenarios[1].PositionRevision != 7 {
+		t.Fatalf("held scenario = %+v", scenarios[1])
+	}
+	InvalidateScenariosForPosition(scenarios, 0, 8, "已清仓")
+	if ScenarioEligible(scenarios[1], 0, 8) || scenarios[1].InvalidationReason == "" {
+		t.Fatalf("cleared scenario = %+v", scenarios[1])
+	}
+	if !ScenarioEligible(scenarios[0], 0, 8) {
+		t.Fatal("observation scenario must remain eligible after clearing")
+	}
+	// 重新买入后旧情景仍保持失效，不能自动恢复。
+	if ScenarioEligible(scenarios[1], 100, 9) {
+		t.Fatal("rebuy restored an invalidated scenario")
+	}
+}
+
+func TestApplyHoldingPolicyRejectsDependentScenarioWithoutHoldings(t *testing.T) {
+	scenarios := []models.OperationScenario{{ActionType: "clear", Action: "清仓"}}
+	ApplyHoldingPolicy(scenarios, 0, 5, false)
+	if ScenarioEligible(scenarios[0], 0, 5) || scenarios[0].InvalidationReason == "" {
+		t.Fatalf("flat dependent scenario = %+v", scenarios[0])
+	}
+}
+
 func TestActivePlansRespectsDateWindow(t *testing.T) {
 	setupPlanTestDB(t)
 	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.Local)

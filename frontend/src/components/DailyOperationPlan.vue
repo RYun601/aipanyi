@@ -74,7 +74,8 @@ const statusOptions = [
   {label: '待执行', value: 'pending'},
   {label: '执行中', value: 'executing'},
   {label: '已完成', value: 'completed'},
-  {label: '已过期', value: 'expired'}
+    {label: '已过期', value: 'expired'},
+    {label: '已失效', value: 'invalidated'}
 ]
 
 const actionTypeOptions = [
@@ -108,14 +109,16 @@ const statusTagType = {
   pending: 'default',
   executing: 'info',
   completed: 'success',
-  expired: 'error'
+  expired: 'error',
+  invalidated: 'warning'
 }
 
 const statusText = {
   pending: '待执行',
   executing: '执行中',
   completed: '已完成',
-  expired: '已过期'
+  expired: '已过期',
+  invalidated: '已失效'
 }
 
 // 表单数据

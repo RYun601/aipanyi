@@ -12,11 +12,15 @@ const statusText = {
   pending: '待执行',
   executing: '执行中',
   completed: '已完成',
-  expired: '已作废'
+  expired: '已作废',
+  invalidated: '已失效'
 }
 
 const activePlans = computed(() =>
   (props.plans || []).filter((p) => p.status === 'pending' || p.status === 'executing')
+)
+const historyPlans = computed(() =>
+  (props.plans || []).filter((p) => p.status !== 'pending' && p.status !== 'executing')
 )
 
 function levels(sc) {
@@ -68,15 +72,35 @@ function levels(sc) {
           <b>{{ sc.title || `情景 ${idx + 1}` }}</b>
           <span v-if="sc.action"> · {{ sc.action }}</span>
           <span v-if="sc.position"> · {{ sc.position }}</span>
+          <span v-if="sc.invalidationReason" class="tag-mini" style="margin-left: 6px">已失效</span>
         </div>
         <div v-if="sc.condition" class="muted small">条件：{{ sc.condition }}</div>
         <div v-if="levels(sc)" class="muted small">{{ levels(sc) }}</div>
+        <div v-if="sc.invalidationReason" class="muted small">{{ sc.invalidationReason }}</div>
       </div>
       <div class="row" style="margin-top: 8px; justify-content: flex-end; gap: 8px">
         <van-button size="mini" plain type="primary" @click="emit('status', plan, 'completed')">标记已完成</van-button>
         <van-button size="mini" plain type="danger" @click="emit('status', plan, 'expired')">作废</van-button>
       </div>
     </div>
+
+    <details v-if="historyPlans.length" style="margin-top: 10px">
+      <summary class="muted">历史计划（{{ historyPlans.length }}）</summary>
+      <div v-for="plan in historyPlans" :key="plan.id" class="plan-row">
+        <div class="row">
+          <div>
+            <b>{{ plan.summary || '交易计划' }}</b>
+            <span class="tag-mini" style="margin-left: 6px">{{ statusText[plan.status] || plan.status }}</span>
+          </div>
+          <span class="muted small">{{ plan.planDate }}</span>
+        </div>
+        <div v-if="plan.invalidationReason" class="muted small">{{ plan.invalidationReason }}</div>
+        <div v-for="(sc, idx) in plan.scenarios || []" :key="idx" class="plan-scenario">
+          <div class="small"><b>{{ sc.title || `情景 ${idx + 1}` }}</b><span v-if="sc.action"> · {{ sc.action }}</span></div>
+          <div v-if="sc.invalidationReason" class="muted small">{{ sc.invalidationReason }}</div>
+        </div>
+      </div>
+    </details>
   </div>
 </template>
 

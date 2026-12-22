@@ -105,14 +105,15 @@ func parseAlertSuggestions(content, code, name string, currentPrice float64) ([]
 	out := make([]alertSuggestionDTO, 0, len(sugs))
 	for _, s := range sugs {
 		out = append(out, alertSuggestionDTO{
-			Code:      s.Code,
-			Name:      s.Name,
-			Direction: s.Direction,
-			Price:     s.Price,
-			Note:      s.Note,
-			Valid:     s.Valid,
-			Reason:    s.Reason,
-			Mode:      s.Mode, Phase: s.Phase, MinVolumeRatio: s.MinVolumeRatio, BookSide: s.BookSide, MinBookBias: s.MinBookBias,
+			Code:             s.Code,
+			Name:             s.Name,
+			Direction:        s.Direction,
+			Price:            s.Price,
+			Note:             s.Note,
+			Valid:            s.Valid,
+			Reason:           s.Reason,
+			RequiresPosition: alertRequiresPosition(s.Note),
+			Mode:             s.Mode, Phase: s.Phase, MinVolumeRatio: s.MinVolumeRatio, BookSide: s.BookSide, MinBookBias: s.MinBookBias,
 		})
 	}
 	return out, nil
@@ -121,11 +122,15 @@ func parseAlertSuggestions(content, code, name string, currentPrice float64) ([]
 func assignSuggestionBasis(suggestions []alertSuggestionDTO, revision *int64) {
 	// 0 表示分析时还没有期初持仓账本，没有可绑定的持仓版本；
 	// 绑定 0 会让保存阶段要求用户先补期初持仓，错误地挡回提醒。
-	if revision == nil || *revision <= 0 {
-		return
-	}
 	for i := range suggestions {
-		suggestions[i].PositionRevision = revision
+		if revision != nil && *revision > 0 {
+			suggestions[i].PositionRevision = revision
+			continue
+		}
+		if suggestions[i].RequiresPosition {
+			suggestions[i].Valid = false
+			suggestions[i].Reason = "当前已清仓或没有可验证的持仓版本，卖出类提醒不能启用"
+		}
 	}
 }
 

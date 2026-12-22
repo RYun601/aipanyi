@@ -1931,22 +1931,26 @@ type BKConstituentStock struct {
 
 // DailyOperationPlan 每日操作计划
 type DailyOperationPlan struct {
-	ID              uint      `json:"id" gorm:"primarykey"`
-	CreatedAt       time.Time `json:"createdAt"`
-	UpdatedAt       time.Time `json:"updatedAt"`
-	PlanDate        string    `json:"planDate" gorm:"size:10;index"`         // 计划开始日期 YYYY-MM-DD
-	PlanEndDate     string    `json:"planEndDate" gorm:"size:10;index"`      // 计划结束日期 YYYY-MM-DD，空表示仅当天
-	StockCode       string    `json:"stockCode" gorm:"size:20;index"`        // 股票代码
-	StockName       string    `json:"stockName" gorm:"size:50"`              // 股票名称
-	OverallJudgment string    `json:"overallJudgment" gorm:"type:text"`      // 总体判断
-	Scenarios       string    `json:"scenarios" gorm:"type:text"`            // 情景方案 JSON 数组
-	Discipline      string    `json:"discipline" gorm:"type:text"`           // 操作纪律 JSON 数组
-	Summary         string    `json:"summary" gorm:"type:text"`              // 一句话总结
-	RiskWarning     string    `json:"riskWarning" gorm:"type:text"`          // 风险提示
-	Status          string    `json:"status" gorm:"size:20;default:pending"` // pending/executing/completed/expired
-	Remarks         string    `json:"remarks" gorm:"type:text"`              // 备注
-	EnableAlert     bool      `json:"enableAlert" gorm:"default:false"`      // 是否开启盘中预警监控
-	NotifyChannels  string    `json:"notifyChannels" gorm:"size:100"`        // 通知渠道 JSON，如 ["app","feishu","dingding"]，空表示全部
+	ID                 uint       `json:"id" gorm:"primarykey"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	UpdatedAt          time.Time  `json:"updatedAt"`
+	PlanDate           string     `json:"planDate" gorm:"size:10;index"`                 // 计划开始日期 YYYY-MM-DD
+	PlanEndDate        string     `json:"planEndDate" gorm:"size:10;index"`              // 计划结束日期 YYYY-MM-DD，空表示仅当天
+	StockCode          string     `json:"stockCode" gorm:"size:20;index"`                // 股票代码
+	StockName          string     `json:"stockName" gorm:"size:50"`                      // 股票名称
+	OverallJudgment    string     `json:"overallJudgment" gorm:"type:text"`              // 总体判断
+	Scenarios          string     `json:"scenarios" gorm:"type:text"`                    // 情景方案 JSON 数组
+	Discipline         string     `json:"discipline" gorm:"type:text"`                   // 操作纪律 JSON 数组
+	Summary            string     `json:"summary" gorm:"type:text"`                      // 一句话总结
+	RiskWarning        string     `json:"riskWarning" gorm:"type:text"`                  // 风险提示
+	Status             string     `json:"status" gorm:"size:20;default:pending"`         // pending/executing/completed/expired
+	Remarks            string     `json:"remarks" gorm:"type:text"`                      // 备注
+	EnableAlert        bool       `json:"enableAlert" gorm:"default:false"`              // 是否开启盘中预警监控
+	NotifyChannels     string     `json:"notifyChannels" gorm:"size:100"`                // 通知渠道 JSON，如 ["app","feishu","dingding"]，空表示全部
+	AnalysisChatID     string     `json:"analysisChatId,omitempty" gorm:"size:80;index"` // 生成该计划的 AI 分析会话
+	PlanRevision       int64      `json:"planRevision" gorm:"not null;default:1"`        // 计划内容修订号
+	InvalidationReason string     `json:"invalidationReason,omitempty" gorm:"size:200"`  // 自动失效原因；保留历史内容
+	InvalidatedAt      *time.Time `json:"invalidatedAt,omitempty"`                       // 自动失效时间
 }
 
 func (DailyOperationPlan) TableName() string {
@@ -1974,6 +1978,10 @@ type OperationScenario struct {
 	Target1Max       float64 `json:"target1Max"`       // 第一目标价上限
 	Target2Min       float64 `json:"target2Min"`       // 第二目标价下限，实时价 >= 此值触发目标2达成
 	Target2Max       float64 `json:"target2Max"`       // 第二目标价上限
+	// 持仓适用性（由服务端按权威持仓复核，不能只信模型输出的动作文字）
+	RequiresPosition   *bool  `json:"requiresPosition,omitempty"`   // 是否依赖已有持仓（减仓/清仓/止盈/止损/加仓等）
+	PositionRevision   int64  `json:"positionRevision,omitempty"`   // 保存时绑定的持仓版本
+	InvalidationReason string `json:"invalidationReason,omitempty"` // 本情景因持仓变化失效的原因
 }
 
 // OperationDiscipline 操作纪律
@@ -1985,16 +1993,18 @@ type OperationDiscipline struct {
 // DailyOperationPlanEvent 记录计划情景的实际触发，用于分析时核对「已触发未执行」。
 // 同一计划、同一情景、同一类型在同一天只保留一条（唯一索引 + OnConflict DoNothing）。
 type DailyOperationPlanEvent struct {
-	ID            uint      `json:"id" gorm:"primarykey"`
-	CreatedAt     time.Time `json:"createdAt"`
-	PlanID        uint      `json:"planId" gorm:"uniqueIndex:idx_plan_event"`
-	ScenarioIndex int       `json:"scenarioIndex" gorm:"uniqueIndex:idx_plan_event"`
-	AlertType     string    `json:"alertType" gorm:"size:20;uniqueIndex:idx_plan_event"` // stop_loss/trigger/target1/target2
-	EventDay      string    `json:"eventDay" gorm:"size:10;uniqueIndex:idx_plan_event"`  // YYYY-MM-DD，本地时区
-	StockCode     string    `json:"stockCode" gorm:"size:20;index"`
-	ScenarioTitle string    `json:"scenarioTitle" gorm:"size:200"`
-	Price         float64   `json:"price"`
-	TriggeredAt   time.Time `json:"triggeredAt" gorm:"index"`
+	ID               uint      `json:"id" gorm:"primarykey"`
+	CreatedAt        time.Time `json:"createdAt"`
+	PlanID           uint      `json:"planId" gorm:"uniqueIndex:idx_plan_event"`
+	ScenarioIndex    int       `json:"scenarioIndex" gorm:"uniqueIndex:idx_plan_event"`
+	AlertType        string    `json:"alertType" gorm:"size:20;uniqueIndex:idx_plan_event"` // stop_loss/trigger/target1/target2
+	EventDay         string    `json:"eventDay" gorm:"size:10;uniqueIndex:idx_plan_event"`  // YYYY-MM-DD，本地时区
+	StockCode        string    `json:"stockCode" gorm:"size:20;index"`
+	ScenarioTitle    string    `json:"scenarioTitle" gorm:"size:200"`
+	Price            float64   `json:"price"`
+	TriggeredAt      time.Time `json:"triggeredAt" gorm:"index"`
+	PlanRevision     int64     `json:"planRevision,omitempty"`
+	ScenarioSnapshot string    `json:"scenarioSnapshot,omitempty" gorm:"type:text"` // 触发时的情景与计划快照，不随计划修改变化
 }
 
 func (DailyOperationPlanEvent) TableName() string {
@@ -2262,19 +2272,19 @@ type AiRecommendBacktest struct {
 	RecommendID    uint      `json:"recommendId" gorm:"index"` // 关联 ai_recommend_stocks.id
 	StockCode      string    `json:"stockCode" gorm:"index;size:20"`
 	StockName      string    `json:"stockName" gorm:"size:50"`
-	Rating         string    `json:"rating" gorm:"size:20"`              // 推荐时的评级（买入/增持/...）
-	PeriodDays     int       `json:"periodDays"`                         // 回测周期（天）
-	RecommendTime  time.Time `json:"recommendTime"`                      // 推荐时间
-	RecommendPrice float64   `json:"recommendPrice"`                     // 推荐时价格
-	EndPrice       float64   `json:"endPrice"`                           // 周期末价格
-	ReturnPct      float64   `json:"returnPct"`                          // 个股收益率（%）
-	BenchmarkPct   float64   `json:"benchmarkPct"`                       // 基准收益率（%）
-	ExcessPct      float64   `json:"excessPct"`                          // 超额收益（%）
-	Outcome        string    `json:"outcome" gorm:"size:20"`             // win/lose/flat（相对基准）
-	ModelName      string    `json:"modelName" gorm:"size:100;index"`    // 生成推荐的模型名称（快照）
-	SystemPrompt   string    `json:"systemPrompt" gorm:"type:text"`      // 系统提示词快照
-	UserPrompt     string    `json:"userPrompt" gorm:"type:text"`        // 用户提示词快照
-	SysPromptId    int       `json:"sysPromptId" gorm:"index;default:0"` // 系统提示词模板 ID（0=非模板/内置提示词）
+	Rating         string    `json:"rating" gorm:"size:20"`                    // 推荐时的评级（买入/增持/...）
+	PeriodDays     int       `json:"periodDays"`                               // 回测周期（天）
+	RecommendTime  time.Time `json:"recommendTime"`                            // 推荐时间
+	RecommendPrice float64   `json:"recommendPrice"`                           // 推荐时价格
+	EndPrice       float64   `json:"endPrice"`                                 // 周期末价格
+	ReturnPct      float64   `json:"returnPct"`                                // 个股收益率（%）
+	BenchmarkPct   float64   `json:"benchmarkPct"`                             // 基准收益率（%）
+	ExcessPct      float64   `json:"excessPct"`                                // 超额收益（%）
+	Outcome        string    `json:"outcome" gorm:"size:20"`                   // win/lose/flat（相对基准）
+	ModelName      string    `json:"modelName" gorm:"size:100;index"`          // 生成推荐的模型名称（快照）
+	SystemPrompt   string    `json:"systemPrompt" gorm:"type:text"`            // 系统提示词快照
+	UserPrompt     string    `json:"userPrompt" gorm:"type:text"`              // 用户提示词快照
+	SysPromptId    int       `json:"sysPromptId" gorm:"index;default:0"`       // 系统提示词模板 ID（0=非模板/内置提示词）
 	SkillId        string    `json:"skillId" gorm:"size:255;index;default:''"` // 技能 ID 快照（目录名，逗号分隔；空=未使用技能）
 }
 

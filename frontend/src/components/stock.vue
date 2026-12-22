@@ -435,10 +435,12 @@ const currentStockTradingPrice = ref({
 const addBTN = ref(true)
 const enableTools = ref(true)
 const thinkingMode = ref(true)
-const withPosition = ref(false)
+const withPosition = ref(true)
 const positionLoading = ref(false)
+const positionLoadError = ref('')
 const positionOptions = ref([])
 const selectedPositionCodes = ref([])
+let positionLoadSeq = 0
 const formModel = ref({
   name: "",
   code: "",
@@ -480,7 +482,7 @@ const data = reactive({
 const feishiInterval = ref(null)
 const aiAnalysisTimeout = ref(null)
 
-// 桌面端 AI 分析的持仓上下文：默认关闭；开启后只传用户勾选的、已配置成本/持仓的自选股。
+// 桌面端 AI 分析的持仓上下文：进入时默认开启并全选；只传用户本次勾选的有效持仓，手动关闭后不自动重开。
 const currentPositionSelected = computed(() => {
   const current = normalizePositionCode(data.code)
   return !!current && positionOptions.value.some(
@@ -501,10 +503,14 @@ function normalizePositionCode(code) {
 }
 
 function loadPositionOptions() {
-  withPosition.value = false
+  const requestedCode = normalizePositionCode(data.code)
+  const requestSeq = ++positionLoadSeq
+  withPosition.value = true
   selectedPositionCodes.value = []
   positionLoading.value = true
+  positionLoadError.value = ''
   GetFollowList(0).then(list => {
+    if (requestSeq !== positionLoadSeq || requestedCode !== normalizePositionCode(data.code)) return
     const rows = []
     const seen = new Set()
     const current = normalizePositionCode(data.code)
@@ -526,11 +532,13 @@ function loadPositionOptions() {
     positionOptions.value = rows
     selectedPositionCodes.value = rows.map(row => row.value)
   }).catch(err => {
+    if (requestSeq !== positionLoadSeq || requestedCode !== normalizePositionCode(data.code)) return
     positionOptions.value = []
     selectedPositionCodes.value = []
+    positionLoadError.value = err?.message || err || '读取持仓失败'
     message.error('加载持仓列表失败: ' + (err?.message || err))
   }).finally(() => {
-    positionLoading.value = false
+    if (requestSeq === positionLoadSeq) positionLoading.value = false
   })
 }
 
@@ -3190,10 +3198,6 @@ function aiReCheckStock(stock, stockCode) {
     message.warning("持仓列表加载中，请稍候")
     return
   }
-  if (withPosition.value && selectedPositionCodes.value.length === 0) {
-    message.error("已开启「带入持仓信息」，请至少勾选一只已配置成本/持仓的股票")
-    return
-  }
   // 清除之前的超时定时器
   if (aiAnalysisTimeout.value) {
     clearTimeout(aiAnalysisTimeout.value)
@@ -4256,7 +4260,7 @@ watch([tdxAmountFilter, filteredTdxTransactionList], () => {
       </n-flex>
       <n-flex justify="left" align="center" style="margin-bottom: 10px">
         <n-switch v-model:value="withPosition" :round="false"
-                  :disabled="data.loading || positionLoading || positionOptions.length === 0">
+                  :disabled="data.loading || positionLoading">
           <template #checked>
             带入持仓
           </template>
@@ -4265,9 +4269,13 @@ watch([tdxAmountFilter, filteredTdxTransactionList], () => {
           </template>
         </n-switch>
         <n-text depth="3" style="font-size: 12px">
-          默认关闭；开启后只把勾选的持仓股票和组合传给 AI。
+          默认开启；仅把本次勾选的持仓股票和组合传给 AI，可随时关闭。
         </n-text>
-        <n-text v-if="!positionLoading && positionOptions.length === 0" depth="3" style="font-size: 12px">
+        <n-text v-if="!positionLoading && positionLoadError" type="warning" style="font-size: 12px">
+          读取持仓失败：{{ positionLoadError }}。可不带持仓继续分析，或
+          <n-button text type="primary" size="tiny" @click="loadPositionOptions">重试</n-button>
+        </n-text>
+        <n-text v-else-if="!positionLoading && positionOptions.length === 0" depth="3" style="font-size: 12px">
           暂无可用的持仓股票（需同时设置成本价和持仓数量）。
         </n-text>
       </n-flex>
@@ -4305,6 +4313,9 @@ watch([tdxAmountFilter, filteredTdxTransactionList], () => {
             </n-checkbox>
           </n-flex>
         </n-checkbox-group>
+        <n-text v-if="!positionLoading && !positionLoadError && positionOptions.length === 0" depth="3" style="font-size: 12px">
+          本次带入 0 只持仓，不会发送持仓明细，仍可正常分析。
+        </n-text>
         <n-text v-if="positionOptions.length > 0 && !currentPositionSelected" type="warning"
                 style="font-size: 12px">
           当前股票未在勾选范围内，本次不会把它的成本/持仓传给 AI。
@@ -4330,7 +4341,7 @@ watch([tdxAmountFilter, filteredTdxTransactionList], () => {
         />
         <!--        <n-button size="tiny" type="error" @click="enableEditor=!enableEditor">编辑/预览</n-button>-->
         <n-button size="tiny" type="warning"
-                  :disabled="data.loading || positionLoading || (withPosition && selectedPositionCodes.length === 0)"
+                  :disabled="data.loading || positionLoading"
                   @click="aiReCheckStock(data.name,data.code)">开始AI分析
         </n-button>
         <n-button size="tiny" type="info" @click="saveAsImage(data.name,data.code)">保存为图片</n-button>

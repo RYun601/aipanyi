@@ -42,9 +42,14 @@ class MainActivity : AppCompatActivity() {
     private var loadingUrl: String? = null
     private var pendingStockCode: String? = null
     private var pendingEventId: Long? = null
+    private var pendingTargetKind: String? = null
+    private var pendingNotifyClick: Long? = null
+    private var notifyClickSeq = 0L
     private var loadingDocument = false
     private var loadingStockCode: String? = null
     private var loadingEventId: Long? = null
+    private var loadingTargetKind: String? = null
+    private var loadingNotifyClick: Long? = null
     private var coreReceiver: BroadcastReceiver? = null
     private var exiting = false
     private var requestId: String? = null
@@ -216,20 +221,31 @@ class MainActivity : AppCompatActivity() {
     private fun loadReadyOrigin(origin: String) {
         val code = pendingStockCode
         val eventId = pendingEventId
+        val targetKind = pendingTargetKind
+        val notifyClick = pendingNotifyClick
         if (code == null && !CoreUrl.shouldReload(lastGoodUrl, origin, navigationFailed) && loadingUrl == null) {
             handler.removeCallbacks(coreTimeout)
             requestId = null
             return
         }
         val route = code?.let {
-            val event = eventId?.let { id -> "?eventId=$id" } ?: ""
-            "/stock/${Uri.encode(it)}$event"
+            val params = mutableListOf<String>()
+            when {
+                eventId == null -> Unit
+                targetKind == "plan" -> params += "planEventId=$eventId"
+                else -> params += "eventId=$eventId"
+            }
+            if (notifyClick != null) params += "notifyClick=$notifyClick"
+            val query = if (params.isEmpty()) "" else "?" + params.joinToString("&")
+            "/stock/${Uri.encode(it)}$query"
         }
         val target = CoreUrl.reloadUrl(origin, lastGoodUrl, route)
         if (loadingUrl == target) return
         val forceReload = navigationFailed && CoreUrl.origin(lastGoodUrl) == origin
         loadingStockCode = code
         loadingEventId = eventId
+        loadingTargetKind = targetKind
+        loadingNotifyClick = notifyClick
         loadingUrl = target
         navigationFailed = false
         if (target == lastGoodUrl && !forceReload) {
@@ -251,9 +267,12 @@ class MainActivity : AppCompatActivity() {
         loadingDocument = false
         lastGoodUrl = url
         loadingUrl = null
-        if (loadingStockCode == pendingStockCode && loadingEventId == pendingEventId) {
+        if (loadingStockCode == pendingStockCode && loadingEventId == pendingEventId &&
+            loadingTargetKind == pendingTargetKind && loadingNotifyClick == pendingNotifyClick) {
             pendingStockCode = null
             pendingEventId = null
+            pendingTargetKind = null
+            pendingNotifyClick = null
         }
         handler.removeCallbacks(coreTimeout)
         requestId = null
@@ -270,9 +289,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun readTarget(intent: Intent?) {
-        intent?.getStringExtra("stock_code")?.takeIf { it.isNotBlank() }?.let {
-            pendingStockCode = it
-            pendingEventId = intent.getLongExtra("alert_event_id", 0L).takeIf { id -> id > 0 }
+        val code = intent?.getStringExtra("stock_code")?.takeIf { it.isNotBlank() }
+        if (code != null) {
+            pendingStockCode = code
+            pendingEventId = intent?.getLongExtra("alert_event_id", 0L)?.takeIf { id -> id > 0 }
+            pendingTargetKind = intent?.getStringExtra("target_kind") ?: "alert"
+            pendingNotifyClick = ++notifyClickSeq
+        } else {
+            pendingStockCode = null
+            pendingEventId = null
+            pendingTargetKind = null
+            pendingNotifyClick = null
         }
     }
 

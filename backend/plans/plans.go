@@ -6,6 +6,7 @@
 package plans
 
 import (
+	"encoding/json"
 	"time"
 
 	"gorm.io/gorm"
@@ -71,6 +72,18 @@ func RecentPlans(q *gorm.DB, stockCode string, limit int) ([]models.DailyOperati
 	return out, err
 }
 
+// RecentAllPlans 返回某只股票最近的计划（包含已失效、已完成等历史状态），
+// 供页面与 AI 记忆区分“当前有效计划”和“历史计划”。
+func RecentAllPlans(q *gorm.DB, stockCode string, limit int) ([]models.DailyOperationPlan, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	var out []models.DailyOperationPlan
+	err := q.Where("stock_code = ?", stockCode).
+		Order("plan_date DESC, id DESC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
 // RecordEvent 幂等记录一次计划触发，返回是否新建。
 // 同一天同一计划同一情景同一类型只保留一条，避免手机/桌面同时运行时重复通知。
 func RecordEvent(
@@ -82,8 +95,27 @@ func RecordEvent(
 	price float64,
 	at time.Time,
 ) (bool, error) {
+	_, created, err := RecordEventWithScenario(q, plan, scenarioIndex, models.OperationScenario{Title: scenarioTitle}, alertType, price, at)
+	return created, err
+}
+
+// RecordEventWithScenario 记录触发并保存情景快照。快照不可随后的计划编辑改变，
+// 因此修改计划后仍能准确展示本次通知对应的原情景。
+func RecordEventWithScenario(
+	q *gorm.DB,
+	plan models.DailyOperationPlan,
+	scenarioIndex int,
+	scenario models.OperationScenario,
+	alertType string,
+	price float64,
+	at time.Time,
+) (models.DailyOperationPlanEvent, bool, error) {
 	if q == nil || plan.ID == 0 {
-		return false, nil
+		return models.DailyOperationPlanEvent{}, false, nil
+	}
+	scenarioTitle := scenario.Title
+	if scenarioTitle == "" {
+		scenarioTitle = scenario.Condition
 	}
 	event := models.DailyOperationPlanEvent{
 		PlanID:        plan.ID,
@@ -94,12 +126,26 @@ func RecordEvent(
 		ScenarioTitle: scenarioTitle,
 		Price:         price,
 		TriggeredAt:   at,
+		PlanRevision:  plan.PlanRevision,
+	}
+	snapshot := struct {
+		PlanID        uint                     `json:"planId"`
+		PlanRevision  int64                    `json:"planRevision"`
+		PlanDate      string                   `json:"planDate"`
+		PlanEndDate   string                   `json:"planEndDate,omitempty"`
+		PlanSummary   string                   `json:"planSummary,omitempty"`
+		ScenarioIndex int                      `json:"scenarioIndex"`
+		AlertType     string                   `json:"alertType"`
+		Scenario      models.OperationScenario `json:"scenario"`
+	}{plan.ID, plan.PlanRevision, plan.PlanDate, plan.PlanEndDate, plan.Summary, scenarioIndex, alertType, scenario}
+	if raw, err := json.Marshal(snapshot); err == nil {
+		event.ScenarioSnapshot = string(raw)
 	}
 	result := q.Clauses(clause.OnConflict{DoNothing: true}).Create(&event)
 	if result.Error != nil {
-		return false, result.Error
+		return models.DailyOperationPlanEvent{}, false, result.Error
 	}
-	return result.RowsAffected > 0, nil
+	return event, result.RowsAffected > 0, nil
 }
 
 // EventsSince 返回某股票在 since 之后的触发记录（新到旧）。

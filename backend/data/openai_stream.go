@@ -470,12 +470,24 @@ func (o *OpenAi) NewChatStream(stock, stockCode, userQuestion string, sysPromptI
 			})
 		}
 
+		// 安全状态始终告知模型，但关闭/未勾选时不透露未授权的具体持仓。
+		safety := "【持仓安全状态】当前分析股票有持仓。除本次明确勾选的数据外，具体成本、数量和其他持仓均未授权，不要猜测。"
+		if followedStock.Volume <= 0 {
+			safety = "【持仓安全状态】当前分析股票持仓数量为 0（已清仓）。不得把它当作仍持有，不得给出卖出、减仓、清仓、止盈、止损或加仓等依赖持仓的操作建议；可以给出观察或重新买入计划。"
+		}
+		msg = append(msg, map[string]interface{}{"role": "user", "content": safety})
+
+		// 历史记忆可能夹带以前选择的其他持仓和完整提示词。只有本次明确授权
+		// 当前股票持仓时才注入；position == nil 是旧调用方，保留原自动上下文。
+		memoryAuthorized := position == nil || (position.Enabled && position.CurrentIncluded)
 		// 上一次分析、之后的成交和当前操作计划：放在问题之前，要求模型先核对。
-		if memory := buildAnalysisMemoryBlock(stockCode, time.Now()); memory != "" {
-			msg = append(msg, map[string]interface{}{
-				"role":    "user",
-				"content": "以下是我上一次的分析和当前交易计划（来自本机数据库），请在回答前先核对：\n\n" + memory,
-			})
+		if memoryAuthorized {
+			if memory := buildAnalysisMemoryBlock(stockCode, time.Now()); memory != "" {
+				msg = append(msg, map[string]interface{}{
+					"role":    "user",
+					"content": "以下是我上一次的分析和当前交易计划（来自本机数据库），请在回答前先核对：\n\n" + memory,
+				})
+			}
 		}
 
 		question := ""

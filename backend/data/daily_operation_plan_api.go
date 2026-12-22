@@ -3,9 +3,11 @@ package data
 
 import (
 	"encoding/json"
+	"errors"
 
 	"aipanyi/backend/db"
 	"aipanyi/backend/models"
+	planpkg "aipanyi/backend/plans"
 )
 
 type DailyOperationPlanApi struct{}
@@ -87,6 +89,11 @@ func (a *DailyOperationPlanApi) SaveDailyOperationPlan(plan models.DailyOperatio
 			return "操作纪律 JSON 格式错误:" + err.Error()
 		}
 	}
+	var followed FollowedStock
+	_ = db.Dao.Where("stock_code = ?", normalizeStockCode(plan.StockCode)).First(&followed).Error
+	if err := planpkg.ApplyDesktopPlanPolicy(&plan, followed.Volume); err != nil {
+		return "计划持仓适用性校验失败:" + err.Error()
+	}
 	if plan.Status == "" {
 		plan.Status = "pending"
 	}
@@ -102,6 +109,9 @@ func (a *DailyOperationPlanApi) SaveDailyOperationPlan(plan models.DailyOperatio
 	if existing.ID == 0 {
 		return "计划不存在"
 	}
+	if existing.Status == "invalidated" && (plan.Status == "pending" || plan.Status == "executing") {
+		return "已失效的计划不能直接恢复，请按当前持仓重新制定"
+	}
 	if err := db.Dao.Model(&models.DailyOperationPlan{}).Where("id = ?", plan.ID).Updates(map[string]any{
 		"plan_date":        plan.PlanDate,
 		"plan_end_date":    plan.PlanEndDate,
@@ -116,6 +126,7 @@ func (a *DailyOperationPlanApi) SaveDailyOperationPlan(plan models.DailyOperatio
 		"remarks":          plan.Remarks,
 		"enable_alert":     plan.EnableAlert,
 		"notify_channels":  plan.NotifyChannels,
+		"plan_revision":    existing.PlanRevision + 1,
 	}).Error; err != nil {
 		return "更新失败:" + err.Error()
 	}
@@ -137,6 +148,13 @@ func (a *DailyOperationPlanApi) DeleteDailyOperationPlan(id uint) string {
 
 // UpdateDailyOperationPlanStatus 更新操作计划状态
 func (a *DailyOperationPlanApi) UpdateDailyOperationPlanStatus(id uint, status string) error {
+	var existing models.DailyOperationPlan
+	if err := db.Dao.First(&existing, id).Error; err != nil {
+		return err
+	}
+	if existing.Status == "invalidated" && (status == "pending" || status == "executing") {
+		return errors.New("已失效的计划不能直接恢复，请按当前持仓重新制定")
+	}
 	return db.Dao.Model(&models.DailyOperationPlan{}).Where("id = ?", id).Update("status", status).Error
 }
 
