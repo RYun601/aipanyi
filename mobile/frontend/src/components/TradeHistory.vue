@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { showConfirmDialog, showToast } from 'vant'
 import { api, submitTradeDraft } from '../api'
+import { tradeRecordParts } from '../tradeSide.js'
 
 const props = defineProps({
   show: Boolean,
@@ -77,11 +78,8 @@ async function voidFill(fill) {
   }
 }
 
-function recordLabel(item) {
-  if (item.kind === 'baseline') return '期初持仓'
-  if (item.kind === 'void') return '撤销 #' + item.targetId
-  const side = item.side === 'buy' ? '买入' : '卖出'
-  return item.kind === 'replace' ? '修改 #' + item.targetId + ' · ' + side : side
+function recordParts(item) {
+  return tradeRecordParts(item)
 }
 </script>
 
@@ -96,7 +94,15 @@ function recordLabel(item) {
       <van-empty v-if="!loading && !records.length" description="暂无成交记录" />
       <div v-for="item in records" :key="item.id" class="card">
         <div class="row">
-          <b>#{{ item.id }} {{ recordLabel(item) }}</b>
+          <b>
+            #{{ item.id }}
+            <template v-for="part in [recordParts(item)]" :key="item.id + '-' + part.sideTone">
+              {{ part.prefix }}<span
+                class="trade-side"
+                :class="part.sideTone === 'neutral' ? '' : 'trade-side--' + part.sideTone"
+              >{{ part.sideText }}</span>
+            </template>
+          </b>
           <span v-if="item.superseded" class="tag-mini">已修改或撤销</span>
           <span v-else-if="highlights.includes(item.id)" class="tag-mini">策略依据</span>
         </div>

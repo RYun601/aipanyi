@@ -626,7 +626,7 @@ const columnsRef = ref([
     render(row) {
       return h(
         NTag,
-        { type: row.Direction === '买入' ? 'error' : 'success', size: 'small', round: true, bordered: false },
+        { type: row.Direction === '买入' ? 'error' : row.Direction === '卖出' ? 'success' : 'default', size: 'small', round: true, bordered: false },
         { default: () => row.Direction }
       )
     }
