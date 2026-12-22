@@ -9,7 +9,7 @@
   --ap-down: #12a150;
   --ap-warn: #d97706;
   /* 成交方向是独立语义，不复用行情涨跌色：这两组文字色在白底上均超过 4.5:1。 */
-  --ap-trade-buy: #b42318;
+  --ap-trade-buy: #d32f2f;
   --ap-trade-sell: #067647;
   --ap-trade-buy-bg: #fef3f2;
   --ap-trade-sell-bg: #ecfdf3;
