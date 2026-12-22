@@ -150,7 +150,7 @@ func TestAlertEnableLimitConcurrent(t *testing.T) {
 	}
 }
 
-func TestSaveAlertSuggestionsIgnoresEmptyLedgerRevision(t *testing.T) {
+func TestSaveAlertSuggestionsRejectsEmptyLedgerRevision(t *testing.T) {
 	setupAlertTestDB(t)
 	zero := int64(0)
 	results := writeAlerts([]alertDTO{
@@ -158,16 +158,15 @@ func TestSaveAlertSuggestionsIgnoresEmptyLedgerRevision(t *testing.T) {
 			MinVolumeRatio: 1.5, BookSide: "buy", MinBookBias: 0.15,
 			UsePosition: true, PositionRevision: &zero, Source: "ai"},
 	}, func(string) alerts.QuoteSnapshot { return alerts.QuoteSnapshot{} })
-	if results[0].Status != "saved" {
-		t.Fatalf("suggestion saved before ledger exists = %+v", results)
+	if results[0].Status == "saved" {
+		t.Fatalf("suggestion bound to an empty ledger = %+v", results)
 	}
-	rules := listAlerts("sh600000")
-	if len(rules) != 1 || rules[0].UsePosition || rules[0].PositionRevision != nil {
-		t.Fatalf("empty ledger revision should not bind position: %+v", rules)
+	if rules := listAlerts("sh600000"); len(rules) != 49 {
+		t.Fatalf("failed replacement changed the old rule set: %d rules", len(rules))
 	}
 }
 
-func TestSaveAlertSuggestionsDropsVanishedLedgerRevision(t *testing.T) {
+func TestSaveAlertSuggestionsRejectsVanishedLedgerRevision(t *testing.T) {
 	setupAlertTestDB(t)
 	if err := db.Dao.AutoMigrate(&tradePosition{}); err != nil {
 		t.Fatal(err)
@@ -178,12 +177,11 @@ func TestSaveAlertSuggestionsDropsVanishedLedgerRevision(t *testing.T) {
 			MinVolumeRatio: 1.5, BookSide: "buy", MinBookBias: 0.15,
 			UsePosition: true, PositionRevision: &revision, Source: "ai"},
 	}, func(string) alerts.QuoteSnapshot { return alerts.QuoteSnapshot{} })
-	if results[0].Status != "saved" {
+	if results[0].Status == "saved" {
 		t.Fatalf("stale analysis basis without ledger = %+v", results)
 	}
-	rules := listAlerts("sh600000")
-	if len(rules) != 1 || rules[0].UsePosition || rules[0].PositionRevision != nil {
-		t.Fatalf("vanished ledger revision should not bind position: %+v", rules)
+	if rules := listAlerts("sh600000"); len(rules) != 49 {
+		t.Fatalf("failed replacement changed the old rule set: %d rules", len(rules))
 	}
 }
 

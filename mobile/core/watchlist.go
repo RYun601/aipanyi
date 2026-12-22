@@ -256,7 +256,15 @@ func setPosition(code string, costPrice float64, volume int64) (string, error) {
 		if result.Error == nil && result.RowsAffected == 0 {
 			return errAlertNotFollowed
 		}
-		return result.Error
+		if result.Error != nil {
+			return result.Error
+		}
+		// 没有成交账本的旧持仓路径也必须在数量变化时撤销依赖旧数量的规则/计划。
+		changedPosition := tradePosition{Code: norm, Quantity: volume, Revision: 0}
+		if err := invalidatePositionAlerts(tx, changedPosition); err != nil {
+			return err
+		}
+		return invalidatePlanScenariosForPosition(tx, changedPosition)
 	})
 	if err != nil {
 		return "", err

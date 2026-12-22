@@ -14,7 +14,7 @@ import (
 const Rules = `【历史核对规则】
 每次回答前，先核对用户消息中「上一次分析与计划核对」列出的事实：
 1. 明确指出上一次给出的关键价位/动作是否已经触发（以收盘价或现价为准），以及用户是否已经按计划操作（以成交记录为准）。
-2. 若上一次计划已触发但成交记录里没有对应操作，必须在回答开头写出「已触发未执行」，再给出当前建议；这里只做提示，不强制交易。
+2. 若当前仍有效的计划已触发但成交记录里没有对应操作，必须指出「已触发未执行」；已失效的历史计划不能再当作有效计划，不能据其建议减仓、清仓、加仓或止损。
 3. 若本次结论与上一次的方向或关键价位不同，必须给出新的依据（价格、量能、消息或持仓变化），并说明原计划为何失效；不得无理由反向。
 4. 若没有上一次分析，就按当前数据正常分析。`
 
@@ -51,27 +51,30 @@ type Alert struct {
 
 // Scenario 是交易计划中的一个情景（桌面「每日操作计划」，移动端沿用同一模型）。
 type Scenario struct {
-	Title            string
-	Condition        string
-	ActionType       string
-	Action           string
-	Position         string
-	TriggerPriceMin  float64
-	TriggerPriceMax  float64
-	StopLossPriceNum float64
-	Target1Min       float64
-	Target1Max       float64
-	Target2Min       float64
-	Target2Max       float64
+	Title              string
+	Condition          string
+	ActionType         string
+	Action             string
+	Position           string
+	TriggerPriceMin    float64
+	TriggerPriceMax    float64
+	StopLossPriceNum   float64
+	Target1Min         float64
+	Target1Max         float64
+	Target2Min         float64
+	Target2Max         float64
+	RequiresPosition   bool
+	InvalidationReason string
 }
 
 // Plan 是一份交易计划。
 type Plan struct {
-	ID       uint
-	PlanDate string
-	PlanEnd  string
-	Status   string
-	Summary  string
+	ID                 uint
+	PlanDate           string
+	PlanEnd            string
+	Status             string
+	Summary            string
+	InvalidationReason string
 	// Scenarios 是该计划的情景列表。
 	Scenarios []Scenario
 }
@@ -115,6 +118,8 @@ type Input struct {
 
 	Cost     float64
 	Quantity int64
+	// PositionKnown 表示调用方提供了权威持仓事实（即使数量为 0）。
+	PositionKnown bool
 	// PositionNote 说明成本口径变化等原因，例如「卖出后按剩余持仓重算净成本」。
 	PositionNote string
 
@@ -168,7 +173,11 @@ func writeLastAnalysis(b *strings.Builder, last *Analysis) {
 }
 
 func writePosition(b *strings.Builder, in Input) {
-	if in.Quantity <= 0 && in.Cost <= 0 {
+	if !in.PositionKnown && in.Quantity <= 0 && in.Cost <= 0 {
+		return
+	}
+	if in.PositionKnown && in.Quantity <= 0 {
+		b.WriteString("\n- 当前持仓：0 股（已清仓，不能按持仓状态给出卖出、减仓、清仓、止盈、止损或加仓建议）\n")
 		return
 	}
 	b.WriteString(fmt.Sprintf("\n- 当前持仓：%d 股；成本价 %.2f", in.Quantity, in.Cost))
@@ -253,12 +262,30 @@ func writePlans(b *strings.Builder, in Input) {
 	if len(in.Plans) == 0 {
 		return
 	}
+	var currentPlans, historicalPlans []Plan
+	for _, p := range in.Plans {
+		if p.Status == "pending" || p.Status == "executing" {
+			currentPlans = append(currentPlans, p)
+		} else {
+			historicalPlans = append(historicalPlans, p)
+		}
+	}
 	latestClose, haveClose := in.LatestClose, in.LatestClose > 0
 	if !haveClose {
 		latestClose, haveClose = latestCloseFromKlines(in.Klines)
 	}
-	b.WriteString("\n- 当前交易计划：\n")
-	for i, p := range in.Plans {
+	if len(currentPlans) > 0 {
+		b.WriteString("\n- 当前仍有效的交易计划：\n")
+		writePlanList(b, currentPlans, in, latestClose, haveClose)
+	}
+	if len(historicalPlans) > 0 {
+		b.WriteString("\n- 历史交易计划（已失效，仅作历史记录，禁止作为当前可执行方案）：\n")
+		writePlanList(b, historicalPlans, in, latestClose, haveClose)
+	}
+}
+
+func writePlanList(b *strings.Builder, plans []Plan, in Input, latestClose float64, haveClose bool) {
+	for i, p := range plans {
 		if i >= maxPlansShown {
 			break
 		}
@@ -271,6 +298,9 @@ func writePlans(b *strings.Builder, in Input) {
 			head += "）"
 		}
 		head += "；状态：" + orDefault(p.Status, "未知")
+		if p.InvalidationReason != "" {
+			head += "（" + p.InvalidationReason + "）"
+		}
 		if s := trimRunes(strings.TrimSpace(p.Summary), 120); s != "" {
 			head += "；" + oneLine(s)
 		}
@@ -285,6 +315,9 @@ func writePlans(b *strings.Builder, in Input) {
 			}
 			if sc.Position != "" {
 				line += "；仓位：" + sc.Position
+			}
+			if sc.InvalidationReason != "" {
+				line += "；已失效：" + sc.InvalidationReason
 			}
 			if facts := scenarioFacts(sc, latestClose, haveClose); facts != "" {
 				line += "；" + facts

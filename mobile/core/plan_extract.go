@@ -20,18 +20,20 @@ const planExtractSystemPrompt = `你是一个交易计划结构化助手。把�
 // planDTO 是移动端与前端之间传递的交易计划；Scenarios/Discipline 用结构化字段，
 // 数据库里仍存 JSON 字符串（复用桌面 DailyOperationPlan）。
 type planDTO struct {
-	ID              uint                         `json:"id"`
-	StockCode       string                       `json:"stockCode"`
-	StockName       string                       `json:"stockName"`
-	PlanDate        string                       `json:"planDate"`
-	PlanEndDate     string                       `json:"planEndDate"`
-	Status          string                       `json:"status"`
-	Summary         string                       `json:"summary"`
-	OverallJudgment string                       `json:"overallJudgment"`
-	RiskWarning     string                       `json:"riskWarning"`
-	EnableAlert     bool                         `json:"enableAlert"`
-	Scenarios       []models.OperationScenario   `json:"scenarios"`
-	Discipline      []models.OperationDiscipline `json:"discipline"`
+	ID                 uint                         `json:"id"`
+	StockCode          string                       `json:"stockCode"`
+	StockName          string                       `json:"stockName"`
+	PlanDate           string                       `json:"planDate"`
+	PlanEndDate        string                       `json:"planEndDate"`
+	Status             string                       `json:"status"`
+	InvalidationReason string                       `json:"invalidationReason,omitempty"`
+	AnalysisChatID     string                       `json:"analysisChatId,omitempty"`
+	Summary            string                       `json:"summary"`
+	OverallJudgment    string                       `json:"overallJudgment"`
+	RiskWarning        string                       `json:"riskWarning"`
+	EnableAlert        bool                         `json:"enableAlert"`
+	Scenarios          []models.OperationScenario   `json:"scenarios"`
+	Discipline         []models.OperationDiscipline `json:"discipline"`
 }
 
 type planExtractResult struct {
@@ -157,6 +159,14 @@ func savePlanDTO(dto *planDTO) (uint, error) {
 	if len(scenarios) == 0 {
 		return 0, errors.New("计划还没有可执行的情景")
 	}
+	filtered, _, err := filterPlanScenariosForCurrentPosition(code, dto.AnalysisChatID, scenarios)
+	if err != nil {
+		return 0, err
+	}
+	if len(filtered) == 0 {
+		return 0, errors.New("当前没有持仓，计划中的卖出类情景不适用；可以重新提取观察或重新买入计划")
+	}
+	scenarios = filtered
 	planDate := strings.TrimSpace(dto.PlanDate)
 	planEnd := strings.TrimSpace(dto.PlanEndDate)
 	if planDate == "" {
@@ -181,6 +191,7 @@ func savePlanDTO(dto *planDTO) (uint, error) {
 		Summary:         dto.Summary,
 		RiskWarning:     dto.RiskWarning,
 		Status:          "pending",
+		AnalysisChatID:  strings.TrimSpace(dto.AnalysisChatID),
 		EnableAlert:     true,
 		NotifyChannels:  `["app"]`,
 	}
@@ -194,7 +205,7 @@ func savePlanDTO(dto *planDTO) (uint, error) {
 }
 
 func listPlanDTOs(code string, limit int) ([]planDTO, error) {
-	rows, err := planpkg.RecentPlans(db.Dao, normalizeCode(code), limit)
+	rows, err := planpkg.RecentAllPlans(db.Dao, normalizeCode(code), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -215,18 +226,20 @@ func planFromModel(row models.DailyOperationPlan) planDTO {
 		_ = json.Unmarshal([]byte(raw), &discipline)
 	}
 	return planDTO{
-		ID:              row.ID,
-		StockCode:       row.StockCode,
-		StockName:       row.StockName,
-		PlanDate:        row.PlanDate,
-		PlanEndDate:     row.PlanEndDate,
-		Status:          row.Status,
-		Summary:         row.Summary,
-		OverallJudgment: row.OverallJudgment,
-		RiskWarning:     row.RiskWarning,
-		EnableAlert:     row.EnableAlert,
-		Scenarios:       scenarios,
-		Discipline:      discipline,
+		ID:                 row.ID,
+		StockCode:          row.StockCode,
+		StockName:          row.StockName,
+		PlanDate:           row.PlanDate,
+		PlanEndDate:        row.PlanEndDate,
+		Status:             row.Status,
+		InvalidationReason: row.InvalidationReason,
+		AnalysisChatID:     row.AnalysisChatID,
+		Summary:            row.Summary,
+		OverallJudgment:    row.OverallJudgment,
+		RiskWarning:        row.RiskWarning,
+		EnableAlert:        row.EnableAlert,
+		Scenarios:          scenarios,
+		Discipline:         discipline,
 	}
 }
 
@@ -246,7 +259,27 @@ func (a *mobileApp) ExtractPlan(code string) (*planDTO, error) {
 	if !ok {
 		return nil, errors.New("AI 配置不存在")
 	}
-	return extractPlanWithConfig(norm, analysis.Name, analysis.Content, mustPrice(norm), cfg)
+	plan, err := extractPlanWithConfig(norm, analysis.Name, analysis.Content, mustPrice(norm), cfg)
+	if err != nil || plan == nil {
+		return plan, err
+	}
+	plan.AnalysisChatID = analysis.ChatID
+	return filterPlanDTOForPosition(plan)
+}
+
+func filterPlanDTOForPosition(plan *planDTO) (*planDTO, error) {
+	if plan == nil {
+		return nil, errors.New("计划为空")
+	}
+	scenarios, _, err := filterPlanScenariosForCurrentPosition(plan.StockCode, plan.AnalysisChatID, plan.Scenarios)
+	if err != nil {
+		return nil, err
+	}
+	if len(scenarios) == 0 {
+		return nil, errors.New("当前没有持仓，分析中的卖出类情景不适用；没有可保存的观察或重新买入情景")
+	}
+	plan.Scenarios = scenarios
+	return plan, nil
 }
 
 // SavePlan 保存用户确认过的计划。
@@ -266,6 +299,14 @@ func (a *mobileApp) UpdatePlanStatus(id uint, status string) error {
 	case "completed", "expired", "executing", "pending":
 	default:
 		return errors.New("不支持的计划状态")
+	}
+	var existing models.DailyOperationPlan
+	if err := db.Dao.First(&existing, id).Error; err != nil {
+		return errors.New("计划不存在")
+	}
+	if (existing.Status == "invalidated" || existing.Status == "expired" || existing.Status == "completed") &&
+		(status == "pending" || status == "executing") {
+		return errors.New("已失效的计划不能直接恢复，请按当前持仓重新制定")
 	}
 	result := db.Dao.Model(&models.DailyOperationPlan{}).Where("id = ?", id).Update("status", status)
 	if result.Error != nil {

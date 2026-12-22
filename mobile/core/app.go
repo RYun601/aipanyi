@@ -451,6 +451,10 @@ func (a *mobileApp) GetAlertContext(code string, id int64) (alertContextDTO, err
 	return getAlertContext(code, id)
 }
 
+func (a *mobileApp) GetPlanEventContext(code string, id int64) (planEventContextDTO, error) {
+	return getPlanEventContext(code, id)
+}
+
 func (a *mobileApp) ListAlertEvents(limit int) []alertEventDTO {
 	return listAlertEvents(limit)
 }

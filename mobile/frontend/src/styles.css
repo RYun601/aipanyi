@@ -8,6 +8,13 @@
   --ap-up: #e5484d;
   --ap-down: #12a150;
   --ap-warn: #d97706;
+  /* 成交方向是独立语义，不复用行情涨跌色：这两组文字色在白底上均超过 4.5:1。 */
+  --ap-trade-buy: #d32f2f;
+  --ap-trade-sell: #067647;
+  --ap-trade-buy-bg: #fef3f2;
+  --ap-trade-sell-bg: #ecfdf3;
+  --ap-trade-buy-border: #fecdca;
+  --ap-trade-sell-border: #abefc6;
   --ap-tabbar: 56px;
 }
 
@@ -72,6 +79,29 @@ body {
 
 .flat {
   color: var(--ap-muted);
+}
+
+.trade-side {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.trade-side--buy {
+  color: var(--ap-trade-buy);
+  background: var(--ap-trade-buy-bg);
+  border-color: var(--ap-trade-buy-border);
+}
+
+.trade-side--sell {
+  color: var(--ap-trade-sell);
+  background: var(--ap-trade-sell-bg);
+  border-color: var(--ap-trade-sell-border);
 }
 
 .price-big {

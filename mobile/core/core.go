@@ -171,6 +171,12 @@ func migrateMobile() error {
 	if err := migrateAlertModes(); err != nil {
 		return err
 	}
+	if err := migrateLegacyPlanPositionPolicy(); err != nil {
+		return err
+	}
+	if err := migrateAlertPositionRequirements(); err != nil {
+		return err
+	}
 	if err := backfillAlertMarkets(); err != nil {
 		logger.SugaredLogger.Warnf("mobile: backfill alert markets failed: %v", err)
 	}

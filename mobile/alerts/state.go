@@ -14,18 +14,19 @@ import (
 
 // Suggestion 是 AI 分析提取出的一条建议（已做基础校验）。
 type Suggestion struct {
-	Code           string
-	Name           string
-	Direction      string
-	Price          float64
-	Note           string
-	Valid          bool
-	Reason         string
-	Mode           string
-	Phase          string
-	MinVolumeRatio float64
-	BookSide       string
-	MinBookBias    float64
+	Code             string
+	Name             string
+	Direction        string
+	Price            float64
+	Note             string
+	Valid            bool
+	Reason           string
+	Mode             string
+	Phase            string
+	MinVolumeRatio   float64
+	BookSide         string
+	MinBookBias      float64
+	RequiresPosition bool
 }
 
 // NormalizeDirection 把模型可能返回的中英文方向归一化为 above/below。
@@ -109,13 +110,14 @@ func ParseSuggestions(content, code, name string, currentPrice float64) ([]Sugge
 	payload := StripJSONFence(content)
 	var env struct {
 		Alerts []struct {
-			Direction      any    `json:"direction"`
-			Price          any    `json:"price"`
-			Note           string `json:"note"`
-			Phase          string `json:"phase"`
-			MinVolumeRatio any    `json:"minVolumeRatio"`
-			BookSide       string `json:"bookSide"`
-			MinBookBias    any    `json:"minBookBias"`
+			Direction        any    `json:"direction"`
+			Price            any    `json:"price"`
+			Note             string `json:"note"`
+			Phase            string `json:"phase"`
+			MinVolumeRatio   any    `json:"minVolumeRatio"`
+			BookSide         string `json:"bookSide"`
+			MinBookBias      any    `json:"minBookBias"`
+			RequiresPosition bool   `json:"requiresPosition"`
 		} `json:"alerts"`
 	}
 	if err := json.Unmarshal([]byte(payload), &env); err != nil {
@@ -148,6 +150,7 @@ func ParseSuggestions(content, code, name string, currentPrice float64) ([]Sugge
 		if sug.Note == "" {
 			sug.Note = "AI 建议"
 		}
+		sug.RequiresPosition = raw.RequiresPosition
 		sug.Mode, sug.Phase = "strategy", "intraday"
 		if raw.Phase == "close" || strings.Contains(sug.Note, "收盘") {
 			sug.Phase = "close"

@@ -96,14 +96,22 @@ func (m *planMonitor) tick(ctx context.Context) {
 		if price <= 0 {
 			continue
 		}
+		position, err := readTradePosition(db.Dao, code)
+		if err != nil {
+			logger.SugaredLogger.Warnf("mobile plan monitor: read position failed: %v", err)
+			continue
+		}
 		for _, plan := range plans {
 			var scenarios []models.OperationScenario
 			if err := json.Unmarshal([]byte(plan.Scenarios), &scenarios); err != nil || len(scenarios) == 0 {
 				continue
 			}
 			for idx, scenario := range scenarios {
+				if !planpkg.ScenarioEligible(scenario, position.Quantity, position.Revision) {
+					continue
+				}
 				for _, alertType := range planpkg.Matches(scenario, price) {
-					created, err := planpkg.RecordEvent(db.Dao, plan, idx, scenario.Title, alertType, price, now)
+					event, created, err := planpkg.RecordEventWithScenario(db.Dao, plan, idx, scenario, alertType, price, now)
 					if err != nil {
 						logger.SugaredLogger.Warnf("mobile plan monitor: record event failed: %v", err)
 						continue
@@ -112,7 +120,8 @@ func (m *planMonitor) tick(ctx context.Context) {
 						continue
 					}
 					title, body := planNotificationText(plan, scenario, alertType, price)
-					status := notifyDevice(title, body, plan.StockCode)
+					payload := triggerNotificationPayload("plan", event.ID, plan.StockCode)
+					status := notifyDevice(title, body, payload)
 					logger.SugaredLogger.Infof(
 						"mobile plan trigger: plan=%d code=%s scenario=%d type=%s price=%.2f notify=%s",
 						plan.ID, code, idx, alertType, price, status,

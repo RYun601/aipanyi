@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,13 @@ const (
 	analysisPromptNeutral  int64 = -1
 	analysisPromptPosition int64 = -2
 )
+
+func positionSafetyPrompt(quantity int64) string {
+	if quantity <= 0 {
+		return "【持仓安全状态】当前分析股票持仓数量为 0（已清仓）。不得把它当作仍持有，不得给出卖出、减仓、清仓、止盈、止损或加仓等依赖持仓的操作建议；可以给出观察或重新买入计划。"
+	}
+	return "【持仓安全状态】当前分析股票有持仓。除本次明确勾选的数据外，具体成本、数量和其他持仓均未授权；不要猜测未提供的信息。"
+}
 
 // analysisNewsRules 约束模型如何使用本机抓取的资讯上下文，避免把旧记忆或传闻当新闻。
 const analysisNewsRules = `【资讯使用规则】
@@ -108,9 +116,6 @@ func (a *mobileApp) startAnalysis(code string, withPosition bool, positionCodes 
 	var selected []string
 	if withPosition {
 		selected = validPositionCodes(positionCodes)
-		if len(selected) == 0 {
-			return "", errors.New("请选择至少一只已配置成本/持仓的股票，或关闭持仓开关")
-		}
 	}
 
 	a.analysisMu.Lock()
@@ -178,27 +183,26 @@ func (a *mobileApp) runAnalysis(ctx context.Context, runID, code, name string, a
 	var basis *int64
 	portfolioWriteMu.Lock()
 	follow := data.NewStockDataApi().GetFollowedStockByStockCode(code)
-	if currentIncluded {
-		position, err := readTradePosition(db.Dao, code)
-		if err != nil {
-			portfolioWriteMu.Unlock()
-			emitMobile("mobileAnalysis", map[string]any{
-				"runId": runID, "code": code, "done": true, "error": "无法读取当前持仓，请重试",
-			})
-			return
-		}
-		// 只有已经建立期初持仓的账本才有可绑定的版本号。没有账本时
-		// Revision 为 0，若把 0 当成版本绑定，保存建议会报“请先核对并
-		// 保存期初持仓”；这种建议应当保存为不依赖持仓的规则。
-		if position.Revision > 0 {
-			basis = &position.Revision
-		}
+	position, err := readTradePosition(db.Dao, code)
+	if err != nil {
+		portfolioWriteMu.Unlock()
+		emitMobile("mobileAnalysis", map[string]any{
+			"runId": runID, "code": code, "done": true, "error": "无法读取当前持仓，请重试",
+		})
+		return
+	}
+	if currentIncluded && position.Revision > 0 {
+		basis = &position.Revision
 	}
 	portfolioWriteMu.Unlock()
 	price := quickPrice(code, follow.Price)
 	logger.SugaredLogger.Infof("mobile analysis: price=%.2f", price)
 	cost := follow.CostPrice
 	volume := follow.Volume
+	if position.Revision > 0 {
+		volume = position.Quantity
+		cost, _ = strconv.ParseFloat(formatTradeMoney(proportionalTradeMoney(position.NetInvested, 1, position.Quantity)), 64)
+	}
 	klineRows := quickKLineRows(code)
 	kline := formatKLineTable(klineRows, 30)
 	logger.SugaredLogger.Infof("mobile analysis: kline len=%d", len(klineRows))
@@ -222,9 +226,14 @@ func (a *mobileApp) runAnalysis(ctx context.Context, runID, code, name string, a
 	systemPrompt = strings.TrimSpace(systemPrompt) + "\n\n" + analysismemory.Rules + "\n\n" + analysisNewsRules
 	dataBlock := buildAnalysisDataBlock(name, code, price, cost, volume, currentIncluded)
 	userPrompt := buildAnalysisUserPrompt(repl, dataBlock, kline, withPosition, portfolioBlock, question, settingConfig.QuestionTemplate, newsContext)
-	if block := buildAnalysisMemoryBlock(code, time.Now(), klineRows); block != "" {
-		userPrompt = block + "\n\n" + userPrompt
-		logger.SugaredLogger.Infof("mobile analysis: memory block len=%d", len(block))
+	userPrompt = positionSafetyPrompt(volume) + "\n\n" + userPrompt
+	// 历史记忆可能包含以前选过的其他持仓和旧问题文本；只有本次明确授权
+	// 当前股票且当前股票确实在勾选清单内时才注入。
+	if withPosition && currentIncluded {
+		if block := buildAnalysisMemoryBlock(code, time.Now(), klineRows); block != "" {
+			userPrompt = block + "\n\n" + userPrompt
+			logger.SugaredLogger.Infof("mobile analysis: memory block len=%d", len(block))
+		}
 	}
 	chatID := uuid.NewString()
 
@@ -273,7 +282,7 @@ func (a *mobileApp) runAnalysis(ctx context.Context, runID, code, name string, a
 			return
 		}
 	}
-	data.NewDeepSeekOpenAi(ctx, int(aiConfigID)).SaveAIResponseResult(code, name, final, chatID, userPrompt)
+	data.NewDeepSeekOpenAi(ctx, int(aiConfigID)).SaveAIResponseResult(code, name, final, chatID, question)
 	emitMobile("mobileAnalysis", map[string]any{
 		"runId": runID, "code": code, "done": true, "saved": true,
 	})
@@ -302,6 +311,12 @@ func (a *mobileApp) runAnalysis(ctx context.Context, runID, code, name string, a
 	plan, err := extractPlanWithConfig(code, name, final, price, cfg)
 	if err != nil {
 		logger.SugaredLogger.Warnf("mobile: extract plan failed: %v", err)
+		return
+	}
+	plan.AnalysisChatID = chatID
+	plan, err = filterPlanDTOForPosition(plan)
+	if err != nil {
+		logger.SugaredLogger.Infof("mobile: plan skipped for current position: %v", err)
 		return
 	}
 	emitMobile("mobilePlanSuggestions", map[string]any{
@@ -342,7 +357,10 @@ func buildAnalysisSystemPrompt(settings mobileSettings, repl *strings.Replacer, 
 	case analysisPromptNeutral:
 		return defaultAnalysisSystemPromptNeutral
 	case analysisPromptPosition:
-		return defaultAnalysisSystemPromptPosition
+		if withPosition {
+			return defaultAnalysisSystemPromptPosition
+		}
+		return defaultAnalysisSystemPromptNeutral
 	}
 	if promptID > 0 {
 		if p := data.NewPromptTemplateApi().GetPromptTemplateByID(int(promptID)); strings.TrimSpace(p) != "" {
@@ -354,7 +372,10 @@ func buildAnalysisSystemPrompt(settings mobileSettings, repl *strings.Replacer, 
 	case analysisPromptNeutral:
 		return defaultAnalysisSystemPromptNeutral
 	case analysisPromptPosition:
-		return defaultAnalysisSystemPromptPosition
+		if withPosition {
+			return defaultAnalysisSystemPromptPosition
+		}
+		return defaultAnalysisSystemPromptNeutral
 	}
 	if settings.DefaultPromptID > 0 {
 		if p := data.NewPromptTemplateApi().GetPromptTemplateByID(int(settings.DefaultPromptID)); strings.TrimSpace(p) != "" {
@@ -449,7 +470,14 @@ func validPositionCodes(requested []string) []string {
 	allowed := make(map[string]struct{}, len(*follows))
 	for _, f := range *follows {
 		n := normalizeCode(f.StockCode)
-		if n != "" && f.CostPrice > 0 && f.Volume > 0 {
+		if n == "" {
+			continue
+		}
+		held := f.CostPrice > 0 && f.Volume > 0
+		if position, err := readTradePosition(db.Dao, n); err == nil && position.Revision > 0 {
+			held = position.Quantity > 0
+		}
+		if held {
 			allowed[n] = struct{}{}
 		}
 	}

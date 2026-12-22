@@ -45,9 +45,9 @@ func buildAnalysisMemoryBlock(stockCode string, now time.Time) string {
 		})
 	}
 
-	var plans []models.DailyOperationPlan
-	if err := db.Dao.Where("stock_code = ? AND status IN ?", code, []string{"pending", "executing"}).
-		Order("plan_date desc, id desc").Limit(3).Find(&plans).Error; err != nil {
+	follow := NewStockDataApi().GetFollowedStockByStockCode(code)
+	plans, err := planpkg.RecentAllPlans(db.Dao, code, 5)
+	if err != nil {
 		logger.SugaredLogger.Warnf("desktop analysis memory: list plans failed: %v", err)
 	}
 	memoryPlans := make([]analysismemory.Plan, 0, len(plans))
@@ -57,44 +57,57 @@ func buildAnalysisMemoryBlock(stockCode string, now time.Time) string {
 			_ = json.Unmarshal([]byte(raw), &scenarios)
 		}
 		memoryScenarios := make([]analysismemory.Scenario, 0, len(scenarios))
+		allScenarios := make([]analysismemory.Scenario, 0, len(scenarios))
 		for _, sc := range scenarios {
-			memoryScenarios = append(memoryScenarios, analysismemory.Scenario{
-				Title:            sc.Title,
-				Condition:        sc.Condition,
-				ActionType:       sc.ActionType,
-				Action:           sc.Action,
-				Position:         sc.Position,
-				TriggerPriceMin:  sc.TriggerPriceMin,
-				TriggerPriceMax:  sc.TriggerPriceMax,
-				StopLossPriceNum: sc.StopLossPriceNum,
-				Target1Min:       sc.Target1Min,
-				Target1Max:       sc.Target1Max,
-				Target2Min:       sc.Target2Min,
-				Target2Max:       sc.Target2Max,
-			})
+			entry := analysismemory.Scenario{
+				Title:              sc.Title,
+				Condition:          sc.Condition,
+				ActionType:         sc.ActionType,
+				Action:             sc.Action,
+				Position:           sc.Position,
+				TriggerPriceMin:    sc.TriggerPriceMin,
+				TriggerPriceMax:    sc.TriggerPriceMax,
+				StopLossPriceNum:   sc.StopLossPriceNum,
+				Target1Min:         sc.Target1Min,
+				Target1Max:         sc.Target1Max,
+				Target2Min:         sc.Target2Min,
+				Target2Max:         sc.Target2Max,
+				RequiresPosition:   planpkg.ScenarioRequiresPosition(sc),
+				InvalidationReason: sc.InvalidationReason,
+			}
+			allScenarios = append(allScenarios, entry)
+			if (plan.Status == "pending" || plan.Status == "executing") &&
+				!planpkg.ScenarioEligible(sc, follow.Volume, planpkg.DesktopPositionRevision) {
+				continue
+			}
+			memoryScenarios = append(memoryScenarios, entry)
+		}
+		status, reason := plan.Status, plan.InvalidationReason
+		if (status == "pending" || status == "executing") && len(memoryScenarios) == 0 {
+			status, reason = "invalidated", "当前持仓不满足计划条件，已失效"
+			memoryScenarios = allScenarios
+			for i := range memoryScenarios {
+				if memoryScenarios[i].InvalidationReason == "" {
+					memoryScenarios[i].InvalidationReason = reason
+				}
+			}
 		}
 		memoryPlans = append(memoryPlans, analysismemory.Plan{
-			ID:        plan.ID,
-			PlanDate:  plan.PlanDate,
-			PlanEnd:   plan.PlanEndDate,
-			Status:    plan.Status,
-			Summary:   firstNonEmpty(plan.Summary, plan.OverallJudgment),
-			Scenarios: memoryScenarios,
+			ID:                 plan.ID,
+			PlanDate:           plan.PlanDate,
+			PlanEnd:            plan.PlanEndDate,
+			Status:             status,
+			InvalidationReason: reason,
+			Summary:            firstNonEmpty(plan.Summary, plan.OverallJudgment),
+			Scenarios:          memoryScenarios,
 		})
 	}
 
-	follow := NewStockDataApi().GetFollowedStockByStockCode(code)
 	bars := analysisKLineBars(code)
 
+	// 旧分析正文可能包含当时带入、但本次未授权的持仓；仅在本机历史中展示，
+	// 不再自动注入模型请求。
 	var lastAnalysis *analysismemory.Analysis
-	if hasLast {
-		lastAnalysis = &analysismemory.Analysis{
-			At:       last.CreatedAt,
-			Model:    last.ModelName,
-			Question: last.Question,
-			Content:  last.Content,
-		}
-	}
 
 	since := now.AddDate(0, -1, 0)
 	if hasLast {
@@ -132,17 +145,18 @@ func buildAnalysisMemoryBlock(stockCode string, now time.Time) string {
 	}
 
 	return analysismemory.Build(analysismemory.Input{
-		StockCode:   code,
-		StockName:   follow.Name,
-		Now:         now,
-		Last:        lastAnalysis,
-		Trades:      trades,
-		Plans:       memoryPlans,
-		Events:      memoryEvents,
-		Cost:        follow.CostPrice,
-		Quantity:    follow.Volume,
-		LatestClose: kLineClose(bars),
-		Klines:      klines,
+		StockCode:     code,
+		StockName:     follow.Name,
+		Now:           now,
+		Last:          lastAnalysis,
+		Trades:        trades,
+		Plans:         memoryPlans,
+		Events:        memoryEvents,
+		Cost:          follow.CostPrice,
+		Quantity:      follow.Volume,
+		PositionKnown: true,
+		LatestClose:   kLineClose(bars),
+		Klines:        klines,
 	})
 }
 

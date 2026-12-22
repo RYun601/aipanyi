@@ -27,13 +27,23 @@ func buildAnalysisMemoryBlock(code string, now time.Time, bars []data.KLineData)
 		Order("id desc").First(&last).Error == nil &&
 		last.ID > 0 && strings.TrimSpace(last.Content) != ""
 
-	var entries []tradeEntry
-	query := db.Dao.Where("code = ?", norm).Where("kind IN ?", []string{"fill", "baseline"})
-	if hasLast {
-		query = query.Where("created_at > ?", last.CreatedAt)
-	}
-	if err := query.Order("id desc").Limit(20).Find(&entries).Error; err != nil {
+	var allEntries []tradeEntry
+	if err := db.Dao.Where("code = ?", norm).Order("id").Find(&allEntries).Error; err != nil {
 		logger.SugaredLogger.Warnf("mobile analysis memory: list trades failed: %v", err)
+	}
+	entries := activeTrades(allEntries)
+	filtered := entries[:0]
+	for _, entry := range entries {
+		if hasLast && !entry.CreatedAt.After(last.CreatedAt) {
+			continue
+		}
+		if entry.Kind == "fill" || entry.Kind == "baseline" {
+			filtered = append(filtered, entry)
+		}
+	}
+	entries = filtered
+	if len(entries) > 20 {
+		entries = entries[len(entries)-20:]
 	}
 	trades := make([]analysismemory.Trade, 0, len(entries))
 	for i := len(entries) - 1; i >= 0; i-- {
@@ -78,11 +88,21 @@ func buildAnalysisMemoryBlock(code string, now time.Time, bars []data.KLineData)
 	}
 
 	follow := data.NewStockDataApi().GetFollowedStockByStockCode(norm)
+	position, _ := readTradePosition(db.Dao, norm)
+	positionQuantity, positionCost := follow.Volume, follow.CostPrice
+	if position.Revision > 0 {
+		positionQuantity = position.Quantity
+		positionCost, _ = strconv.ParseFloat(formatTradeMoney(proportionalTradeMoney(position.NetInvested, 1, position.Quantity)), 64)
+	}
 	positionNote := ""
-	for _, trade := range trades {
-		if trade.Side == "卖出" {
-			positionNote = "卖出后成本按剩余持仓重算"
-			break
+	if position.Revision > 0 && position.Quantity <= 0 {
+		positionNote = "已清仓"
+	} else {
+		for _, trade := range trades {
+			if trade.Side == "卖出" {
+				positionNote = "卖出后成本按剩余持仓重算"
+				break
+			}
 		}
 	}
 
@@ -102,17 +122,11 @@ func buildAnalysisMemoryBlock(code string, now time.Time, bars []data.KLineData)
 		}
 	}
 
+	// 旧分析正文没有保存当时的持仓授权范围，可能提到未勾选股票、旧成本或
+	// 已撤销成交；它只保留在本机历史中，不再自动注入模型请求。
 	var lastAnalysis *analysismemory.Analysis
-	if hasLast {
-		lastAnalysis = &analysismemory.Analysis{
-			At:       last.CreatedAt,
-			Model:    last.ModelName,
-			Question: last.Question,
-			Content:  last.Content,
-		}
-	}
 
-	planRows, err := planpkg.RecentPlans(db.Dao, norm, 3)
+	planRows, err := planpkg.RecentAllPlans(db.Dao, norm, 5)
 	if err != nil {
 		logger.SugaredLogger.Warnf("mobile analysis memory: list plans failed: %v", err)
 	}
@@ -123,29 +137,49 @@ func buildAnalysisMemoryBlock(code string, now time.Time, bars []data.KLineData)
 			_ = json.Unmarshal([]byte(raw), &scenarios)
 		}
 		memoryScenarios := make([]analysismemory.Scenario, 0, len(scenarios))
+		allScenarios := make([]analysismemory.Scenario, 0, len(scenarios))
 		for _, sc := range scenarios {
-			memoryScenarios = append(memoryScenarios, analysismemory.Scenario{
-				Title:            sc.Title,
-				Condition:        sc.Condition,
-				ActionType:       sc.ActionType,
-				Action:           sc.Action,
-				Position:         sc.Position,
-				TriggerPriceMin:  sc.TriggerPriceMin,
-				TriggerPriceMax:  sc.TriggerPriceMax,
-				StopLossPriceNum: sc.StopLossPriceNum,
-				Target1Min:       sc.Target1Min,
-				Target1Max:       sc.Target1Max,
-				Target2Min:       sc.Target2Min,
-				Target2Max:       sc.Target2Max,
-			})
+			entry := analysismemory.Scenario{
+				Title:              sc.Title,
+				Condition:          sc.Condition,
+				ActionType:         sc.ActionType,
+				Action:             sc.Action,
+				Position:           sc.Position,
+				TriggerPriceMin:    sc.TriggerPriceMin,
+				TriggerPriceMax:    sc.TriggerPriceMax,
+				StopLossPriceNum:   sc.StopLossPriceNum,
+				Target1Min:         sc.Target1Min,
+				Target1Max:         sc.Target1Max,
+				Target2Min:         sc.Target2Min,
+				Target2Max:         sc.Target2Max,
+				RequiresPosition:   planpkg.ScenarioRequiresPosition(sc),
+				InvalidationReason: sc.InvalidationReason,
+			}
+			allScenarios = append(allScenarios, entry)
+			if (row.Status == "pending" || row.Status == "executing") &&
+				!planpkg.ScenarioEligible(sc, position.Quantity, position.Revision) {
+				continue
+			}
+			memoryScenarios = append(memoryScenarios, entry)
+		}
+		status, reason := row.Status, row.InvalidationReason
+		if (status == "pending" || status == "executing") && len(memoryScenarios) == 0 {
+			status, reason = "invalidated", "当前持仓不满足计划条件，已失效"
+			memoryScenarios = allScenarios
+			for i := range memoryScenarios {
+				if memoryScenarios[i].InvalidationReason == "" {
+					memoryScenarios[i].InvalidationReason = reason
+				}
+			}
 		}
 		memoryPlans = append(memoryPlans, analysismemory.Plan{
-			ID:        row.ID,
-			PlanDate:  row.PlanDate,
-			PlanEnd:   row.PlanEndDate,
-			Status:    row.Status,
-			Summary:   firstNonEmptyText(row.Summary, row.OverallJudgment),
-			Scenarios: memoryScenarios,
+			ID:                 row.ID,
+			PlanDate:           row.PlanDate,
+			PlanEnd:            row.PlanEndDate,
+			Status:             status,
+			InvalidationReason: reason,
+			Summary:            firstNonEmptyText(row.Summary, row.OverallJudgment),
+			Scenarios:          memoryScenarios,
 		})
 	}
 
@@ -169,19 +203,20 @@ func buildAnalysisMemoryBlock(code string, now time.Time, bars []data.KLineData)
 	}
 
 	return analysismemory.Build(analysismemory.Input{
-		StockCode:    norm,
-		StockName:    follow.Name,
-		Now:          now,
-		Last:         lastAnalysis,
-		Trades:       trades,
-		Alerts:       alerts,
-		Plans:        memoryPlans,
-		Events:       memoryEvents,
-		Cost:         follow.CostPrice,
-		Quantity:     follow.Volume,
-		PositionNote: positionNote,
-		LatestClose:  latestKLineClose(bars),
-		Klines:       klines,
+		StockCode:     norm,
+		StockName:     follow.Name,
+		Now:           now,
+		Last:          lastAnalysis,
+		Trades:        trades,
+		Alerts:        alerts,
+		Plans:         memoryPlans,
+		Events:        memoryEvents,
+		Cost:          positionCost,
+		Quantity:      positionQuantity,
+		PositionKnown: true,
+		PositionNote:  positionNote,
+		LatestClose:   latestKLineClose(bars),
+		Klines:        klines,
 	})
 }
 

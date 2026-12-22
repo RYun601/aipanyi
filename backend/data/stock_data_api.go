@@ -8,6 +8,7 @@ import (
 	"aipanyi/backend/db"
 	"aipanyi/backend/logger"
 	"aipanyi/backend/models"
+	planpkg "aipanyi/backend/plans"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -565,7 +566,13 @@ func (receiver StockDataApi) SetCostPriceAndVolume(price float64, volume int64, 
 		stockCode = strings.Replace(stockCode, "gb_", "us", 1)
 		stockCode = strings.Replace(stockCode, "GB_", "us", 1)
 	}
-	err := db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)).Update("cost_price", price).Update("volume", volume).Error
+	code := normalizeStockCode(stockCode)
+	err := db.Dao.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&FollowedStock{}).Where("stock_code = ?", code).Update("cost_price", price).Update("volume", volume).Error; err != nil {
+			return err
+		}
+		return planpkg.InvalidateDesktopPlanScenarios(tx, code, volume, "持仓已修改，依赖旧持仓的计划情景已失效")
+	})
 	if err != nil {
 		logger.SugaredLogger.Error(err.Error())
 		return "设置失败"

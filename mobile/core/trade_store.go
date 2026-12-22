@@ -460,6 +460,9 @@ func applyTrade(entry tradeEntry, preview bool) (tradeResult, error) {
 		} else if err := invalidatePositionAlerts(tx, next); err != nil {
 			return err
 		}
+		if err := invalidatePlanScenariosForPosition(tx, next); err != nil {
+			return err
+		}
 		result = next.result(entry.ID)
 		receipt, err := json.Marshal(result)
 		if err != nil {
@@ -513,8 +516,10 @@ func backfillFollowedNetCosts() error {
 }
 
 func invalidatePositionAlerts(tx *gorm.DB, position tradePosition) error {
-	return tx.Model(&priceAlert{}).Where("stock_code = ? AND position_revision IS NOT NULL AND position_revision <> ?",
-		position.Code, position.Revision).Updates(map[string]any{
+	query := tx.Model(&priceAlert{}).Where("stock_code = ?", position.Code).
+		Where("position_revision IS NOT NULL OR requires_position = ?", true).
+		Where("position_revision IS NULL OR position_revision <> ?", position.Revision)
+	return query.Updates(map[string]any{
 		"enabled": false, "strategy_state": `{"Status":"position_changed"}`, "revision": gorm.Expr("revision + 1"),
 	}).Error
 }

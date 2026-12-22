@@ -28,6 +28,7 @@ type priceAlert struct {
 	NeedsReview      bool
 	Revision         int64 `gorm:"not null;default:1"`
 	PositionRevision *int64
+	RequiresPosition bool
 	StrategyState    string
 	InitialNotify    bool
 	LastState        string     `gorm:"size:10;default:unknown" json:"lastState"`
@@ -50,6 +51,7 @@ type priceAlertEvent struct {
 	Batch        string `gorm:"index"`
 	RuleRevision int64
 	Evidence     string
+	RuleSnapshot string    `gorm:"type:text"` // 触发时的完整规则快照，不随规则修改变化
 	TriggeredAt  time.Time `gorm:"index" json:"triggeredAt"`
 }
 
@@ -130,6 +132,7 @@ type alertDTO struct {
 	Reason           string  `json:"reason"`
 	PositionRevision *int64  `json:"positionRevision"`
 	UsePosition      bool    `json:"usePosition"`
+	RequiresPosition bool    `json:"requiresPosition,omitempty"`
 	LastState        string  `json:"lastState"`
 	LastTriggeredAt  string  `json:"lastTriggeredAt"`
 	TriggerCount     int64   `json:"triggerCount"`
@@ -137,17 +140,40 @@ type alertDTO struct {
 }
 
 type alertEventDTO struct {
-	ID            int64          `json:"id"`
-	AlertID       int64          `json:"alertId"`
-	Code          string         `json:"code"`
-	Name          string         `json:"name"`
-	Price         float64        `json:"price"`
-	Threshold     float64        `json:"threshold"`
-	Direction     string         `json:"direction"`
-	Mode          string         `json:"mode"`
-	Evidence      *alertEvidence `json:"evidence,omitempty"`
-	TriggeredAt   string         `json:"triggeredAt"`
-	CurrentStatus string         `json:"currentStatus,omitempty"`
+	ID            int64                `json:"id"`
+	AlertID       int64                `json:"alertId"`
+	Code          string               `json:"code"`
+	Name          string               `json:"name"`
+	Price         float64              `json:"price"`
+	Threshold     float64              `json:"threshold"`
+	Direction     string               `json:"direction"`
+	Mode          string               `json:"mode"`
+	Evidence      *alertEvidence       `json:"evidence,omitempty"`
+	TriggeredAt   string               `json:"triggeredAt"`
+	CurrentStatus string               `json:"currentStatus,omitempty"`
+	RuleState     string               `json:"ruleState,omitempty"`
+	Batch         string               `json:"batch,omitempty"`
+	RuleSnapshot  *triggerRuleSnapshot `json:"ruleSnapshot,omitempty"`
+}
+
+type triggerRuleSnapshot struct {
+	AlertID           uint    `json:"alertId"`
+	Revision          int64   `json:"revision"`
+	StockCode         string  `json:"stockCode"`
+	StockName         string  `json:"stockName"`
+	Note              string  `json:"note,omitempty"`
+	Source            string  `json:"source,omitempty"`
+	Direction         string  `json:"direction"`
+	Threshold         float64 `json:"threshold"`
+	Mode              string  `json:"mode,omitempty"`
+	Phase             string  `json:"phase,omitempty"`
+	MinVolumeRatio    float64 `json:"minVolumeRatio,omitempty"`
+	BookSide          string  `json:"bookSide,omitempty"`
+	MinBookBias       float64 `json:"minBookBias,omitempty"`
+	RequiresPosition  bool    `json:"requiresPosition,omitempty"`
+	PositionRevision  *int64  `json:"positionRevision,omitempty"`
+	TriggerConclusion string  `json:"triggerConclusion,omitempty"`
+	TriggerReason     string  `json:"triggerReason,omitempty"`
 }
 
 type alertSuggestionDTO struct {
@@ -164,6 +190,7 @@ type alertSuggestionDTO struct {
 	Valid            bool    `json:"valid"`
 	Reason           string  `json:"reason"`
 	PositionRevision *int64  `json:"positionRevision"`
+	RequiresPosition bool    `json:"requiresPosition,omitempty"`
 }
 
 type analysisDTO struct {

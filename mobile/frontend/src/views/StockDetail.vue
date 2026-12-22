@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog, showToast } from 'vant'
 import { api, submitTradeDraft } from '../api'
@@ -17,8 +17,16 @@ const props = defineProps({ code: { type: String, required: true } })
 const router = useRouter()
 const route = useRoute()
 const alertContext = ref(null)
+const planContext = ref(null)
+const alertContextError = ref('')
+const planContextError = ref('')
 const alertEventId = computed(() => Number(route.query.eventId) || 0)
+const planEventId = computed(() => Number(route.query.planEventId) || 0)
+const notifyClick = computed(() => String(route.query.notifyClick || ''))
 const contextText = { confirmed: "条件仍满足", invalidated: "条件已失效", observing: "等待指标确认", waiting: "等待新鲜行情", touched: "历史触价", batch: "同批策略" }
+const ruleStateText = { current: "原规则仍为触发时版本", modified: "原规则已修改，以下是触发时版本", deleted: "原规则已删除或已被替换" }
+const planStateText = { pending: "计划执行中", executing: "计划执行中", completed: "计划已完成", expired: "计划已作废", invalidated: "计划已失效", deleted: "原计划已删除", modified: "原计划已修改，以下是触发时版本" }
+const planAlertText = { stop_loss: "计划止损", trigger: "情景触发", target1: "第一目标", target2: "第二目标" }
 
 const pendingTrade = ref(null)
 const restoringTrade = ref(false)
@@ -50,9 +58,12 @@ const reasoning = ref('')
 const cost = ref('')
 const volume = ref('')
 const showPosition = ref(false)
-const withPosition = ref(false)
+const withPosition = ref(true)
 const positionOptions = ref([])
 const loadingPositions = ref(false)
+const positionContextError = ref('')
+let positionLoadSeq = 0
+let positionSelectionTouched = false
 const showAlertEdit = ref(false)
 const editingAlert = ref(null)
 const showSuggestions = ref(false)
@@ -78,6 +89,10 @@ let offPlanSuggestions = null
 let statusTimer = null
 
 const item = computed(() => detail.value?.item || {})
+const isFlatPosition = computed(() => {
+  if (tradePosition.value?.revision) return Number(tradePosition.value.quantity) <= 0
+  return Number(item.value.volume || 0) <= 0
+})
 const alerts = computed(() => detail.value?.alerts || [])
 const savedAnalysis = computed(() => detail.value?.analysis || null)
 const displayAnalysis = computed(() => draft.value || savedAnalysis.value?.content || '')
@@ -100,6 +115,7 @@ const previewPrompts = computed(() =>
 const allSelected = computed({
   get: () => positionOptions.value.length > 0 && positionOptions.value.every((p) => p.selected),
   set: (v) => {
+    positionSelectionTouched = true
     positionOptions.value.forEach((p) => {
       p.selected = !!v
     })
@@ -109,17 +125,48 @@ const allSelected = computed({
 async function loadAlertContext() {
   const code = props.code
   const id = alertEventId.value
+  const planId = planEventId.value
+  const click = notifyClick.value
   alertContext.value = null
-  if (!id) return
+  planContext.value = null
+  alertContextError.value = ''
+  planContextError.value = ''
+  if (!id && !planId) return
   try {
-    const result = await api.getAlertContext(code, id)
-    if (code === props.code && id === alertEventId.value) alertContext.value = result
+    if (id) {
+      const result = await api.getAlertContext(code, id)
+      if (code === props.code && id === alertEventId.value && click === notifyClick.value) alertContext.value = result
+    }
   } catch (e) {
-    if (code === props.code && id === alertEventId.value) showToast(e?.message || '读取提醒失败')
+    if (code === props.code && id === alertEventId.value && click === notifyClick.value) {
+      alertContextError.value = e?.message || '读取失败，该触发记录不存在或已清理'
+    }
+  }
+  try {
+    if (planId) {
+      const result = await api.getPlanEventContext(code, planId)
+      if (code === props.code && planId === planEventId.value && click === notifyClick.value) planContext.value = result
+    }
+  } catch (e) {
+    if (code === props.code && planId === planEventId.value && click === notifyClick.value) {
+      planContextError.value = e?.message || '读取失败，该计划触发记录不存在或已清理'
+    }
+  }
+  if (code === props.code && click === notifyClick.value) {
+    await nextTick()
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    const anchorId = id ? `trigger-alert-${id}` : `trigger-plan-${planId}`
+    const anchor = document.getElementById(anchorId) ||
+      document.getElementById(id ? 'trigger-alert-missing' : 'trigger-plan-missing')
+    if (anchor) {
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      anchor.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+      anchor.focus({ preventScroll: true })
+    }
   }
 }
 
-watch([() => props.code, alertEventId], loadAlertContext, { immediate: true })
+watch([() => props.code, alertEventId, planEventId, notifyClick], loadAlertContext, { immediate: true })
 
 async function load() {
   loading.value = true
@@ -208,6 +255,12 @@ async function onTradeSaved(receipt) {
     detail.value.item.costPrice = Number(current.netCost)
     detail.value.item.volume = current.quantity
   }
+  if (receipt.quantity <= 0) {
+    planSuggestion.value = null
+    showPlanSuggestion.value = false
+    suggestions.value = []
+  }
+  loadPlans()
   load()
 }
 
@@ -272,8 +325,8 @@ async function openAnalysisSheet() {
     showToast('另一只股票正在分析，请稍候')
     return
   }
-  if (withPosition.value && selectedPositionCodes.value.length === 0) {
-    showToast('请选择至少一只持仓，或关闭持仓开关')
+  if (loadingPositions.value) {
+    showToast('正在读取持仓，请稍候')
     return
   }
   analysisQuestion.value = ''
@@ -337,8 +390,8 @@ async function confirmStartAnalysis() {
     showToast('另一只股票正在分析，请稍候')
     return
   }
-  if (withPosition.value && selectedPositionCodes.value.length === 0) {
-    showToast('请选择至少一只持仓，或关闭持仓开关')
+  if (loadingPositions.value) {
+    showToast('正在读取持仓，请稍候')
     return
   }
   showAnalysisSheet.value = false
@@ -361,32 +414,45 @@ async function confirmStartAnalysis() {
   }
 }
 
-async function loadPositionOptions() {
+function resetPositionContext() {
+  withPosition.value = true
+  positionOptions.value = []
+  positionContextError.value = ''
+  positionSelectionTouched = false
+  loadPositionOptions(true)
+}
+
+async function loadPositionOptions(reset = false) {
+  const code = props.code
+  const seq = ++positionLoadSeq
+  const previous = new Set(positionOptions.value.filter((x) => x.selected).map((x) => x.code))
+  positionContextError.value = ''
   loadingPositions.value = true
   try {
     const list = await api.getWatchlist()
+    if (seq !== positionLoadSeq || code !== props.code) return
     const positions = (Array.isArray(list) ? list : [])
       .filter((x) => Number(x.costPrice) > 0 && Number(x.volume) > 0)
-      .map((x) => ({ ...x, selected: true }))
+      .map((x) => ({ ...x, selected: reset || !positionSelectionTouched || previous.has(x.code) }))
     positionOptions.value = positions
-    if (!positions.length) {
-      withPosition.value = false
-      showToast('还没有配置成本/持仓的股票')
-    }
   } catch (e) {
-    withPosition.value = false
-    showToast(e?.message || '读取持仓失败')
+    if (seq !== positionLoadSeq || code !== props.code) return
+    positionOptions.value = []
+    positionContextError.value = e?.message || '读取持仓失败'
   } finally {
-    loadingPositions.value = false
+    if (seq === positionLoadSeq) loadingPositions.value = false
   }
 }
 
 async function onWithPositionChange(v) {
-  if (!v) {
-    positionOptions.value = []
-    return
+  if (v && !positionOptions.value.length && !loadingPositions.value && positionContextError.value) {
+    await loadPositionOptions(false)
   }
-  await loadPositionOptions()
+}
+
+function onPositionItemChange(p, v) {
+  positionSelectionTouched = true
+  p.selected = v
 }
 
 async function cancelAnalysis() {
@@ -420,7 +486,7 @@ async function savePosition() {
     showToast(msg || '已保存')
     showPosition.value = false
     await load()
-    if (withPosition.value) await loadPositionOptions()
+    if (withPosition.value) await loadPositionOptions(false)
   } catch (e) {
     showToast(e?.message || '保存失败')
   }
@@ -548,6 +614,7 @@ onMounted(() => {
   offTrade = onWS('mobileTradeStrategy', (message) => {
     if (message?.code === currentCode.value) loadTradeStrategy()
   })
+  resetPositionContext()
   loadTradeStrategy()
   loadTradeDraft()
   load()
@@ -592,9 +659,7 @@ watch(
     reasoning.value = ''
     running.value = false
     analysisElsewhere.value = false
-    withPosition.value = false
-    positionOptions.value = []
-    loadingPositions.value = false
+    resetPositionContext()
     tradeStrategy.value = null
     pendingTrade.value = null
     showTrade.value = false
@@ -628,12 +693,74 @@ watch(
       <van-loading v-if="loading && !detail" style="padding: 80px 0" vertical>加载中</van-loading>
 
       <template v-else>
-        <div v-if="alertContext" class="card">
-          <div class="row"><b>提醒依据</b><span class="tag-mini">{{ contextText[alertContext.status] }}</span></div>
-          <div v-for="e in alertContext.events" :key="e.id" class="small" style="margin-top: 6px">
-            {{ timeShort(e.triggeredAt) }} · {{ directionText(e.direction) }} {{ fmtPrice(e.threshold) }}
-            <span class="tag-mini">{{ contextText[e.currentStatus] }}</span>
-            <span v-if="e.evidence"> · 量比 {{ e.evidence.volumeRatio }} · 买卖盘 {{ fmtPercent(e.evidence.bookBias * 100) }}</span>
+        <div v-if="alertContextError" id="trigger-alert-missing" class="card trigger-target" tabindex="-1">
+          <div class="row"><b>提醒记录不可用</b><span class="tag-mini">未定位</span></div>
+          <div class="small trigger-error">{{ alertContextError }}</div>
+          <div class="muted small">原触发记录可能已清理，无法恢复触发时的规则依据。</div>
+        </div>
+        <div v-if="planContextError" id="trigger-plan-missing" class="card trigger-target" tabindex="-1">
+          <div class="row"><b>计划触发记录不可用</b><span class="tag-mini">未定位</span></div>
+          <div class="small trigger-error">{{ planContextError }}</div>
+          <div class="muted small">原计划触发记录可能已清理，无法恢复触发时的情景依据。</div>
+        </div>
+        <template v-if="alertContext">
+          <div
+            v-for="e in alertContext.events"
+            :id="`trigger-alert-${e.id}`"
+            :key="e.id"
+            class="card trigger-target"
+            :class="{ 'trigger-target--current': e.id === alertEventId }"
+            tabindex="-1"
+          >
+            <div class="row">
+              <b>提醒触发记录 #{{ e.id }}</b>
+              <span v-if="e.id === alertEventId" class="tag-mini trigger-now">本次通知</span>
+            </div>
+            <div class="small trigger-rule-line">
+              规则 #{{ e.ruleSnapshot?.alertId || e.alertId }} · 版本 v{{ e.ruleSnapshot?.revision ?? '-' }}
+              <span class="tag-mini">{{ alertContext.events.length > 1 ? '同批策略' : contextText[alertContext.status] }}</span>
+              <span class="tag-mini">{{ contextText[e.currentStatus] || e.currentStatus }}</span>
+            </div>
+            <div class="small trigger-facts">
+              <div><b>{{ directionText(e.ruleSnapshot?.direction || e.direction) }} {{ fmtPrice(e.ruleSnapshot?.threshold ?? e.threshold) }}</b> · 触发价 {{ fmtPrice(e.price) }} · {{ timeShort(e.triggeredAt) }}</div>
+              <div>提醒方式：{{ (e.ruleSnapshot?.mode || e.mode) === 'strategy' ? ((e.ruleSnapshot?.phase || 'intraday') === 'close' ? '收盘确认策略' : '盘中策略') : '纯价格提醒' }}</div>
+              <div v-if="e.ruleSnapshot?.note">规则说明：{{ e.ruleSnapshot.note }}</div>
+              <div v-if="(e.ruleSnapshot?.mode || e.mode) === 'strategy'">
+                条件：量比 ≥ {{ e.ruleSnapshot?.minVolumeRatio || '—' }} ·
+                {{ e.ruleSnapshot?.bookSide === 'sell' ? '卖盘占优' : '买盘占优' }} ≥ {{ e.ruleSnapshot?.minBookBias ? fmtPercent(e.ruleSnapshot.minBookBias * 100) : '—' }}
+              </div>
+              <div v-if="e.evidence">触发行情：量比 {{ e.evidence.volumeRatio ?? '—' }} · 买卖盘 {{ e.evidence.bookBias == null ? '—' : fmtPercent(e.evidence.bookBias * 100) }}</div>
+            </div>
+            <div v-if="e.ruleState && e.ruleState !== 'current'" class="small trigger-rule-state">
+              {{ ruleStateText[e.ruleState] || '原规则状态无法确认' }}；本记录展示的是触发时快照，不会定位成另一条规则。
+            </div>
+            <div v-else-if="!e.ruleSnapshot?.note && e.ruleSnapshot?.source === undefined" class="muted small">
+              升级前的旧记录只保存了基础字段，未保存完整规则快照。
+            </div>
+          </div>
+        </template>
+        <div
+          v-if="planContext"
+          :id="`trigger-plan-${planContext.event.id}`"
+          class="card trigger-target trigger-target--current"
+          tabindex="-1"
+        >
+          <div class="row">
+            <b>计划触发记录 #{{ planContext.event.id }}</b>
+            <span class="tag-mini trigger-now">本次通知</span>
+          </div>
+          <div class="small trigger-rule-line">
+            计划 #{{ planContext.snapshot.planId || planContext.event.planId }} · 版本 v{{ planContext.snapshot.planRevision ?? '-' }}
+            <span class="tag-mini">{{ planStateText[planContext.planState] || planContext.planState }}</span>
+          </div>
+          <div class="small trigger-facts">
+            <div><b>{{ planContext.snapshot.scenario?.title || planContext.event.scenarioTitle || '计划情景' }}</b> · {{ planAlertText[planContext.event.alertType] || planContext.event.alertType }} · 触发价 {{ fmtPrice(planContext.event.price) }}</div>
+            <div>情景序号：第 {{ (planContext.snapshot.scenarioIndex ?? planContext.event.scenarioIndex) + 1 }} 个 · {{ timeShort(planContext.event.triggeredAt) }}</div>
+            <div v-if="planContext.snapshot.scenario?.condition">条件：{{ planContext.snapshot.scenario.condition }}</div>
+            <div v-if="planContext.snapshot.scenario?.action">动作：{{ planContext.snapshot.scenario.action }}<span v-if="planContext.snapshot.scenario.position"> · 仓位：{{ planContext.snapshot.scenario.position }}</span></div>
+            <div v-if="planContext.planReason" class="trigger-rule-state">{{ planContext.planReason }}</div>
+            <div v-if="planContext.planState === 'modified'">原计划已修改，以上是触发时的情景快照，不会定位到修改后的情景。</div>
+            <div v-if="!planContext.hasSnapshot" class="muted">升级前的旧记录未保存完整情景快照，以下仅展示可确认字段。</div>
           </div>
         </div>
         <div class="card">
@@ -707,7 +834,7 @@ watch(
             <div class="row" style="gap: 6px">
               <van-button v-if="running" size="small" plain type="danger" @click="cancelAnalysis">取消</van-button>
               <van-button v-else-if="analysisElsewhere" size="small" disabled>分析进行中</van-button>
-              <van-button v-else size="small" type="primary" @click="openAnalysisSheet">开始分析</van-button>
+              <van-button v-else size="small" type="primary" :disabled="loadingPositions" @click="openAnalysisSheet">开始分析</van-button>
             </div>
           </div>
 
@@ -715,7 +842,7 @@ watch(
             <div class="row position-toggle-head">
               <div>
                 <div class="position-toggle-title">带入持仓信息</div>
-                <div class="muted">默认关闭；开启后可选股票，把成本和持仓发送给 AI 做组合判断</div>
+                <div class="muted">默认开启；仅把本次勾选的持仓成本与数量发送给 AI；可随时关闭</div>
               </div>
               <van-switch
                 v-model="withPosition"
@@ -739,8 +866,12 @@ watch(
                 </van-checkbox>
               </div>
               <div v-if="loadingPositions" class="muted" style="padding: 8px 0">正在读取持仓…</div>
+              <div v-else-if="positionContextError" class="muted" style="padding: 8px 0">
+                读取持仓失败：{{ positionContextError }}。本次可不带持仓继续分析。
+                <van-button size="mini" plain @click="loadPositionOptions(false)">重试</van-button>
+              </div>
               <div v-else-if="!positionOptions.length" class="muted" style="padding: 8px 0">
-                还没有配置成本/持仓的股票，请先在自选股里设置。
+                当前没有可带入的持仓，本次将带入 0 只，不会发送持仓明细，可正常分析。
               </div>
               <div
                 v-for="p in positionOptions"
@@ -761,7 +892,7 @@ watch(
                     </span>
                   </div>
                 </div>
-                <van-switch v-model="p.selected" size="20px" :disabled="running" />
+                <van-switch :model-value="p.selected" size="20px" :disabled="running" @update:model-value="(v) => onPositionItemChange(p, v)" />
               </div>
               <div class="muted" style="margin-top: 6px">
                 只把勾选的股票和成本/持仓发送给 AI；不含现金、未勾选股票。
@@ -775,6 +906,9 @@ watch(
 
           <template v-if="displayAnalysis">
             <div class="divider"></div>
+            <div v-if="isFlatPosition" class="trigger-rule-state">
+              当前已清仓：以下文字仅作为分析参考。卖出、减仓、清仓、止盈、止损等依赖持仓的表述不适用于当前空仓，不能作为有效执行方案；可保存的计划和提醒已按当前持仓过滤。
+            </div>
             <MarkdownView :content="displayAnalysis" />
             <details v-if="reasoning" style="margin-top: 10px">
               <summary class="muted">思考过程</summary>
@@ -846,7 +980,7 @@ watch(
       <div class="sheet">
         <div class="sheet-title">成本与持仓</div>
         <div class="muted" style="margin-bottom: 12px">
-          AI 分析不再默认读取；在 AI 分析卡片打开「带入持仓信息」并勾选后才会使用。
+          默认仅用于本次分析；可在 AI 分析卡片关闭或逐只取消，不会记为永久设置。
         </div>
         <van-cell-group inset style="margin: 0 0 12px">
           <van-field v-model="cost" type="number" label="成本价" placeholder="例如 12.30" input-align="right" />
@@ -873,6 +1007,7 @@ watch(
         <div v-if="withPosition" class="analysis-context">
           已带入 {{ selectedPositionCodes.length }} 只持仓
           <span v-if="selectedPositionCodes.includes(currentCode)">（含当前股票）</span>
+          <div v-if="!selectedPositionCodes.length" class="muted">本次不带入持仓明细，仍可正常分析。</div>
         </div>
         <div v-else class="analysis-context muted">本次不带入持仓信息</div>
 
@@ -919,7 +1054,7 @@ watch(
             block
             type="primary"
             :loading="running"
-            :disabled="loadingAnalysisPrompts"
+            :disabled="loadingAnalysisPrompts || loadingPositions"
             @click="confirmStartAnalysis"
           >
             开始分析
@@ -1006,7 +1141,7 @@ watch(
       v-model:show="showAlertEdit"
       :stock="{ code: item.code || code, name: item.name || '' }"
       :alert="editingAlert"
-      :has-ledger="!!tradePosition"
+      :has-ledger="!!tradePosition && tradePosition.quantity > 0"
       @saved="load"
     />
 
@@ -1137,5 +1272,49 @@ watch(
   grid-template-columns: 1fr 1fr;
   gap: 10px;
   margin-top: 16px;
+}
+.trigger-target {
+  scroll-margin-top: 64px;
+  outline: none;
+}
+.trigger-target--current {
+  border: 2px solid var(--ap-primary);
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.14);
+}
+.trigger-target--current:focus-visible {
+  box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.28);
+}
+.trigger-now {
+  background: var(--ap-primary);
+  color: #fff;
+  font-weight: 650;
+}
+.trigger-rule-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.trigger-facts {
+  margin-top: 8px;
+  line-height: 1.65;
+}
+.trigger-rule-state {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-left: 3px solid var(--ap-warn);
+  border-radius: 4px;
+  background: #fff7ed;
+  color: #9a3412;
+  line-height: 1.55;
+}
+.trigger-error {
+  margin-top: 8px;
+  color: #b42318;
+  line-height: 1.6;
+}
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto; }
 }
 </style>

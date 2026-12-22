@@ -121,6 +121,7 @@ export const api = {
   deleteAlert: (id) => call('DeleteAlert', Number(id)),
   setAlertEnabled: (id, enabled) => call('SetAlertEnabled', Number(id), !!enabled),
   getAlertContext: (code, id) => call('GetAlertContext', code, Number(id)),
+  getPlanEventContext: (code, id) => call('GetPlanEventContext', code, Number(id)),
   listAlertEvents: (limit = 100) => call('ListAlertEvents', Number(limit)),
 
   // 设置

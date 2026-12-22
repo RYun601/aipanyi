@@ -19,6 +19,7 @@ function canEnableSuggestion(item) {
   const price = Number(item.price)
   const ratio = Number(item.minVolumeRatio)
   const percent = Number(item.bookPercent)
+  if (item.requiresPosition && item.positionRevision == null) return false
   return item.mode === 'strategy' && item.phase === 'intraday' &&
     Number.isFinite(price) && price > 0 &&
     Number.isFinite(ratio) && ratio > 0 &&
@@ -80,6 +81,7 @@ async function confirm() {
       minBookBias: (Number(item.bookPercent) || 0) / 100,
       usePosition: item.mode === 'strategy' && item.positionRevision != null,
       positionRevision: item.positionRevision ?? null,
+      requiresPosition: !!item.requiresPosition,
       source: 'ai'
     })))
     let saved = 0

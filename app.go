@@ -1982,9 +1982,6 @@ func (a *App) NewChatStream(stock, stockCode, question string, aiConfigId int, s
 	var position *data.PositionContext
 	if withPosition {
 		position = data.BuildPositionContext(stockCode, 0, positionCodes)
-		if position.Count == 0 {
-			return fmt.Errorf("已开启「带入持仓信息」，但没有可用的持仓股票：请先为自选股设置成本价和持仓数量，或关闭该开关")
-		}
 	} else {
 		position = &data.PositionContext{Enabled: false}
 	}
@@ -1999,6 +1996,16 @@ func (a *App) NewChatStream(stock, stockCode, question string, aiConfigId int, s
 			"GetFollowedStocks",
 			"GetTradingRecordList",
 			"GetTradingRecordStatistics",
+			"GetAIAnalysisHistory",
+			"GetAIAnalysisDetail",
+			"GetAIAnalysisContent",
+			"GetDailyOperationPlanList",
+			"AddDailyOperationPlan",
+			"UpdateDailyOperationPlan",
+			"UpdateDailyOperationPlanStatus",
+			"AiRecommendStocks",
+			"CreateAiRecommendStocks",
+			"BatchCreateAiRecommendStocks",
 		)
 	}
 
