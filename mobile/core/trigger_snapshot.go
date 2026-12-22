@@ -97,7 +97,7 @@ func getPlanEventContext(code string, id int64) (planEventContextDTO, error) {
 		out.PlanState = "deleted"
 		if !out.HasSnapshot {
 			out.Snapshot = planScenarioSnapshot{PlanID: event.PlanID, ScenarioIndex: event.ScenarioIndex,
-				AlertType: event.AlertType, PlanSummary: event.ScenarioTitle}
+				AlertType: event.AlertType, PlanDate: event.EventDay}
 		}
 		return out, nil
 	}
@@ -106,15 +106,9 @@ func getPlanEventContext(code string, id int64) (planEventContextDTO, error) {
 		out.PlanState = "modified"
 	}
 	if !out.HasSnapshot {
-		var scenarios []models.OperationScenario
-		_ = json.Unmarshal([]byte(plan.Scenarios), &scenarios)
-		out.Snapshot = planScenarioSnapshot{PlanID: plan.ID, PlanRevision: plan.PlanRevision, PlanDate: plan.PlanDate,
-			PlanEndDate: plan.PlanEndDate, PlanSummary: plan.Summary, ScenarioIndex: event.ScenarioIndex,
-			AlertType: event.AlertType}
-		if event.ScenarioIndex >= 0 && event.ScenarioIndex < len(scenarios) {
-			out.Snapshot.Scenario = scenarios[event.ScenarioIndex]
-			out.Snapshot.ScenarioIndex = event.ScenarioIndex
-		}
+		// 只保留触发事件自己的字段；绝不把修改后的当前计划复制成历史快照。
+		out.Snapshot = planScenarioSnapshot{PlanID: event.PlanID, ScenarioIndex: event.ScenarioIndex,
+			PlanDate: event.EventDay, AlertType: event.AlertType}
 	}
 	if !plansScenarioEligible(plan, out.Snapshot.Scenario, out.Snapshot.ScenarioIndex) {
 		out.PlanState = "invalidated"

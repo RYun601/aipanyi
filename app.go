@@ -2000,6 +2000,12 @@ func (a *App) NewChatStream(stock, stockCode, question string, aiConfigId int, s
 			"GetAIAnalysisDetail",
 			"GetAIAnalysisContent",
 			"GetDailyOperationPlanList",
+			"AddDailyOperationPlan",
+			"UpdateDailyOperationPlan",
+			"UpdateDailyOperationPlanStatus",
+			"AiRecommendStocks",
+			"CreateAiRecommendStocks",
+			"BatchCreateAiRecommendStocks",
 		)
 	}
 

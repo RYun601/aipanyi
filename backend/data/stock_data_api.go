@@ -567,12 +567,13 @@ func (receiver StockDataApi) SetCostPriceAndVolume(price float64, volume int64, 
 		stockCode = strings.Replace(stockCode, "GB_", "us", 1)
 	}
 	code := normalizeStockCode(stockCode)
-	err := db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", code).Update("cost_price", price).Update("volume", volume).Error
+	err := db.Dao.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&FollowedStock{}).Where("stock_code = ?", code).Update("cost_price", price).Update("volume", volume).Error; err != nil {
+			return err
+		}
+		return planpkg.InvalidateDesktopPlanScenarios(tx, code, volume, "持仓已修改，依赖旧持仓的计划情景已失效")
+	})
 	if err != nil {
-		logger.SugaredLogger.Error(err.Error())
-		return "设置失败"
-	}
-	if err := planpkg.InvalidateDesktopPlanScenarios(db.Dao, code, volume, "持仓已修改，依赖旧持仓的计划情景已失效"); err != nil {
 		logger.SugaredLogger.Error(err.Error())
 		return "设置失败"
 	}

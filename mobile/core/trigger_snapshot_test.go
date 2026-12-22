@@ -71,6 +71,23 @@ func TestPlanTriggerContextUsesSnapshotAfterPlanEdit(t *testing.T) {
 	}
 }
 
+func TestLegacyPlanEventWithoutSnapshotDoesNotExposeCurrentScenarioAsHistory(t *testing.T) {
+	setupPlanTradeTestDB(t)
+	current := saveTestPlan(t, []models.OperationScenario{{Title: "修改后的情景", Action: "观察"}})
+	event := models.DailyOperationPlanEvent{PlanID: current.ID, ScenarioIndex: 0, AlertType: "trigger", EventDay: "2026-01-01",
+		StockCode: "sh600000", ScenarioTitle: "触发时的标题", Price: 10, TriggeredAt: time.Now()}
+	if err := db.Dao.Create(&event).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := getPlanEventContext("sh600000", int64(event.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.HasSnapshot || ctx.Snapshot.Scenario.Title != "" || ctx.Event.ScenarioTitle != "触发时的标题" {
+		t.Fatalf("legacy event exposed current plan scenario: %+v", ctx)
+	}
+}
+
 func mustJSON(t *testing.T, v any) []byte {
 	t.Helper()
 	raw, err := json.Marshal(v)

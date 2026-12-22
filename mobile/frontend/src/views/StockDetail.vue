@@ -89,6 +89,10 @@ let offPlanSuggestions = null
 let statusTimer = null
 
 const item = computed(() => detail.value?.item || {})
+const isFlatPosition = computed(() => {
+  if (tradePosition.value?.revision) return Number(tradePosition.value.quantity) <= 0
+  return Number(item.value.volume || 0) <= 0
+})
 const alerts = computed(() => detail.value?.alerts || [])
 const savedAnalysis = computed(() => detail.value?.analysis || null)
 const displayAnalysis = computed(() => draft.value || savedAnalysis.value?.content || '')
@@ -902,6 +906,9 @@ watch(
 
           <template v-if="displayAnalysis">
             <div class="divider"></div>
+            <div v-if="isFlatPosition" class="trigger-rule-state">
+              当前已清仓：以下文字仅作为分析参考。卖出、减仓、清仓、止盈、止损等依赖持仓的表述不适用于当前空仓，不能作为有效执行方案；可保存的计划和提醒已按当前持仓过滤。
+            </div>
             <MarkdownView :content="displayAnalysis" />
             <details v-if="reasoning" style="margin-top: 10px">
               <summary class="muted">思考过程</summary>

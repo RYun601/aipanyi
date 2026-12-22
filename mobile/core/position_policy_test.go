@@ -163,3 +163,13 @@ func TestLegacySellAlertWithoutHoldingBasisIsPaused(t *testing.T) {
 		t.Fatalf("legacy unbound sell alert stayed active: %+v", stored)
 	}
 }
+
+func TestStructuredRequiresPositionIsNotLostWhenNoteIsShort(t *testing.T) {
+	setupAlertTestDB(t)
+	results := writeAlerts([]alertDTO{{Code: "sh600000", Direction: "below", Price: 8, Note: "跌破 8", Mode: "strategy",
+		Phase: "intraday", MinVolumeRatio: 1.2, BookSide: "sell", MinBookBias: 0.1, Enabled: true,
+		RequiresPosition: true, Source: "ai"}}, func(string) alerts.QuoteSnapshot { return alerts.QuoteSnapshot{} })
+	if results[0].Status == "saved" {
+		t.Fatalf("structured position-dependent alert saved at flat position: %+v", results)
+	}
+}

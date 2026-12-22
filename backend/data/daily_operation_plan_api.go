@@ -89,16 +89,16 @@ func (a *DailyOperationPlanApi) SaveDailyOperationPlan(plan models.DailyOperatio
 			return "操作纪律 JSON 格式错误:" + err.Error()
 		}
 	}
-	var followed FollowedStock
-	_ = db.Dao.Where("stock_code = ?", normalizeStockCode(plan.StockCode)).First(&followed).Error
-	if err := planpkg.ApplyDesktopPlanPolicy(&plan, followed.Volume); err != nil {
-		return "计划持仓适用性校验失败:" + err.Error()
-	}
 	if plan.Status == "" {
 		plan.Status = "pending"
 	}
 
 	if plan.ID == 0 {
+		var followed FollowedStock
+		_ = db.Dao.Where("stock_code = ?", normalizeStockCode(plan.StockCode)).First(&followed).Error
+		if err := planpkg.ApplyDesktopPlanPolicy(&plan, followed.Volume); err != nil {
+			return "计划持仓适用性校验失败:" + err.Error()
+		}
 		if err := db.Dao.Create(&plan).Error; err != nil {
 			return "添加失败:" + err.Error()
 		}
@@ -109,8 +109,12 @@ func (a *DailyOperationPlanApi) SaveDailyOperationPlan(plan models.DailyOperatio
 	if existing.ID == 0 {
 		return "计划不存在"
 	}
-	if existing.Status == "invalidated" && (plan.Status == "pending" || plan.Status == "executing") {
+	if (existing.Status == "invalidated" || existing.Status == "expired" || existing.Status == "completed") &&
+		(plan.Status == "pending" || plan.Status == "executing") {
 		return "已失效的计划不能直接恢复，请按当前持仓重新制定"
+	}
+	if err := planpkg.ApplyEditedDesktopPlanPolicy(&plan); err != nil {
+		return "计划持仓适用性校验失败:" + err.Error()
 	}
 	if err := db.Dao.Model(&models.DailyOperationPlan{}).Where("id = ?", plan.ID).Updates(map[string]any{
 		"plan_date":        plan.PlanDate,
@@ -152,7 +156,8 @@ func (a *DailyOperationPlanApi) UpdateDailyOperationPlanStatus(id uint, status s
 	if err := db.Dao.First(&existing, id).Error; err != nil {
 		return err
 	}
-	if existing.Status == "invalidated" && (status == "pending" || status == "executing") {
+	if (existing.Status == "invalidated" || existing.Status == "expired" || existing.Status == "completed") &&
+		(status == "pending" || status == "executing") {
 		return errors.New("已失效的计划不能直接恢复，请按当前持仓重新制定")
 	}
 	return db.Dao.Model(&models.DailyOperationPlan{}).Where("id = ?", id).Update("status", status).Error

@@ -42,7 +42,7 @@ func configureAlertMode(tx *gorm.DB, a *priceAlert, in alertDTO, quote alerts.Qu
 	if a.Mode == "" && a.Source != "ai" {
 		a.Mode = "price"
 	}
-	a.RequiresPosition = a.RequiresPosition || alertRequiresPosition(a.Note)
+	a.RequiresPosition = a.RequiresPosition || in.RequiresPosition || alertRequiresPosition(a.Note)
 	switch a.Mode {
 	case "price":
 		a.Phase, a.BookSide, a.MinVolumeRatio, a.MinBookBias = "intraday", "", 0, 0

@@ -110,7 +110,8 @@ object NotificationHelper {
             .setContentIntent(pi)
             .build()
         try {
-            val id = if (eventId > 0) -eventId.hashCode() else (System.currentTimeMillis() and 0xFFFFFF).toInt()
+            val targetKey = "$targetKind|$stockCode|$eventId"
+            val id = if (eventId > 0) targetKey.hashCode() else (System.currentTimeMillis() and 0xFFFFFF).toInt()
             NotificationManagerCompat.from(ctx).notify(id, n)
             RuntimeLog.info("NotificationHelper", "alert event=$eventId result=submitted")
         } catch (e: Exception) {

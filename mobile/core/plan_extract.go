@@ -304,7 +304,8 @@ func (a *mobileApp) UpdatePlanStatus(id uint, status string) error {
 	if err := db.Dao.First(&existing, id).Error; err != nil {
 		return errors.New("计划不存在")
 	}
-	if existing.Status == "invalidated" && (status == "pending" || status == "executing") {
+	if (existing.Status == "invalidated" || existing.Status == "expired" || existing.Status == "completed") &&
+		(status == "pending" || status == "executing") {
 		return errors.New("已失效的计划不能直接恢复，请按当前持仓重新制定")
 	}
 	result := db.Dao.Model(&models.DailyOperationPlan{}).Where("id = ?", id).Update("status", status)

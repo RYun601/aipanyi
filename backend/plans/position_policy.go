@@ -20,8 +20,6 @@ func ScenarioRequiresPosition(sc models.OperationScenario) bool {
 	switch kind {
 	case "reduce", "clear", "stop_loss", "sell", "take_profit", "add", "add_position", "hold":
 		return true
-	case "buy", "entry", "reentry", "observe", "wait":
-		return containsAddPositionText(sc.Action) || containsAddPositionText(sc.Title)
 	}
 	text := strings.Join([]string{sc.Title, sc.Action, sc.Condition}, " ")
 	// “清仓后重新买入”等重新进入计划不依赖当前持仓。
@@ -32,17 +30,6 @@ func ScenarioRequiresPosition(sc models.OperationScenario) bool {
 		strings.Contains(text, "清仓") || strings.Contains(text, "止损") ||
 		strings.Contains(text, "止盈") || strings.Contains(text, "卖出") ||
 		strings.Contains(text, "离场") || strings.Contains(text, "持有")
-}
-
-func containsAddPositionText(text string) bool {
-	reentry := strings.NewReplacer("重新买入", "", "重新建仓", "", "清仓后重新买入", "")
-	text = reentry.Replace(text)
-	for _, word := range []string{"加仓", "补仓", "增持"} {
-		if strings.Contains(text, word) {
-			return true
-		}
-	}
-	return false
 }
 
 // ApplyHoldingPolicy 在保存计划前写入服务端持仓适用性。
@@ -122,6 +109,36 @@ func ApplyDesktopPlanPolicy(plan *models.DailyOperationPlan, quantity int64) err
 	return nil
 }
 
+// ApplyEditedDesktopPlanPolicy 对修改已有计划做保守处理：旧持仓情景不能因为
+// 保存编辑而重新绑定到当前持仓，必须重新制定计划。
+func ApplyEditedDesktopPlanPolicy(plan *models.DailyOperationPlan) error {
+	var scenarios []models.OperationScenario
+	if raw := strings.TrimSpace(plan.Scenarios); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &scenarios); err != nil {
+			return err
+		}
+	}
+	for i := range scenarios {
+		required := ScenarioRequiresPosition(scenarios[i])
+		scenarios[i].RequiresPosition = &required
+		if required {
+			scenarios[i].PositionRevision = 0
+			scenarios[i].InvalidationReason = "计划内容已修改，请按当前持仓重新制定"
+		}
+	}
+	raw, err := json.Marshal(scenarios)
+	if err != nil {
+		return err
+	}
+	plan.Scenarios = string(raw)
+	if !AnyScenarioEligible(scenarios, 0, DesktopPositionRevision) &&
+		(plan.Status == "pending" || plan.Status == "executing") {
+		plan.Status = "invalidated"
+		plan.InvalidationReason = "计划内容已修改，请按当前持仓重新制定"
+	}
+	return nil
+}
+
 // InvalidateDesktopPlanScenarios 在桌面端修改持仓字段后，把所有依赖持仓的旧情景标为失效。
 // 只改变依赖情景，不删除原有内容，也不会因为之后重新填回持仓而恢复。
 func InvalidateDesktopPlanScenarios(q *gorm.DB, stockCode string, quantity int64, reason string) error {
@@ -141,8 +158,11 @@ func InvalidateDesktopPlanScenarios(q *gorm.DB, stockCode string, quantity int64
 				required := ScenarioRequiresPosition(scenarios[j])
 				scenarios[j].RequiresPosition = &required
 			}
+			if ScenarioRequiresPosition(scenarios[j]) && scenarios[j].InvalidationReason == "" {
+				// 桌面端没有递增的持仓版本；任何一次持仓字段修改都应让旧情景失效。
+				scenarios[j].InvalidationReason = reason
+			}
 		}
-		InvalidateScenariosForPosition(scenarios, quantity, DesktopPositionRevision, reason)
 		raw, _ := json.Marshal(scenarios)
 		updates := map[string]any{"scenarios": string(raw)}
 		if !AnyScenarioEligible(scenarios, quantity, DesktopPositionRevision) {

@@ -77,14 +77,15 @@ func extractAlertsWithConfig(code, name, analysis string, currentPrice float64, 
 		"当前价：" + fmtPriceOrUnknown(currentPrice) + "\n" +
 		"分析内容：\n<analysis>\n" + analysis + "\n</analysis>\n\n" +
 		"请提取所有明确的价格提醒。输出格式：\n" +
-		`{"alerts":[{"direction":"above|below","price":123.45,"note":"简短说明","phase":"intraday|close","minVolumeRatio":null,"bookSide":"","minBookBias":null}]}` + "\n" +
+		`{"alerts":[{"direction":"above|below","price":123.45,"note":"简短说明","phase":"intraday|close","minVolumeRatio":null,"bookSide":"","minBookBias":null,"requiresPosition":false}]}` + "\n" +
 		"规则：\n" +
 		"1. 只提取分析中明确给出的价格，不要自己推测。\n" +
 		"2. direction=above 表示价格涨到/突破该价；below 表示跌到/跌破该价。\n" +
 		"3. price 必须是数字，A 股保留两位小数。\n" +
 		"4. 保留收盘、放量、站稳等限定，收盘用 phase=close。只填写该条触发条件明确给出的最低量比和五档挂单量偏向阈值，偏向百分比转为 0 到 1 的小数，缺失填 null。\n" +
 		"5. 原文要求触价时买盘占优填 bookSide=buy，要求卖盘占优填 bookSide=sell。仅描述涨跌、放量、缩量、站稳或当前盘口时，bookSide 留空。\n" +
-		"6. 没有明确价格时输出 {\"alerts\":[]}。"
+		"6. requiresPosition 表示该提醒触发后的动作是否依赖已有持仓：卖出、清仓、减仓、止盈、止损、加仓、补仓填 true；纯观察、重新买入或与原持仓无关的条件填 false。\n" +
+		"7. 没有明确价格时输出 {\"alerts\":[]}。"
 
 	// 0 表示按模型预算解析，不能用 600 这类小额度：思考模型的 reasoning
 	// 会先耗尽额度，导致正文 JSON 为空。
@@ -112,7 +113,7 @@ func parseAlertSuggestions(content, code, name string, currentPrice float64) ([]
 			Note:             s.Note,
 			Valid:            s.Valid,
 			Reason:           s.Reason,
-			RequiresPosition: alertRequiresPosition(s.Note),
+			RequiresPosition: s.RequiresPosition || alertRequiresPosition(s.Note),
 			Mode:             s.Mode, Phase: s.Phase, MinVolumeRatio: s.MinVolumeRatio, BookSide: s.BookSide, MinBookBias: s.MinBookBias,
 		})
 	}

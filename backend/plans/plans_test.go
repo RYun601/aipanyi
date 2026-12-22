@@ -1,6 +1,7 @@
 package plans
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -65,6 +66,8 @@ func TestScenarioPositionPolicyKeepsObservationAndReentry(t *testing.T) {
 		{name: "reduce", sc: models.OperationScenario{ActionType: "reduce", Action: "减仓一半"}, want: true},
 		{name: "clear", sc: models.OperationScenario{Action: "跌破后清仓剩余"}, want: true},
 		{name: "stop loss", sc: models.OperationScenario{ActionType: "stop_loss"}, want: true},
+		{name: "conflicting observe text", sc: models.OperationScenario{ActionType: "observe", Action: "跌破 8 清仓"}, want: true},
+		{name: "reentry mentioned after clear", sc: models.OperationScenario{ActionType: "observe", Action: "清仓后重新买入"}, want: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,6 +106,24 @@ func TestApplyHoldingPolicyRejectsDependentScenarioWithoutHoldings(t *testing.T)
 	ApplyHoldingPolicy(scenarios, 0, 5, false)
 	if ScenarioEligible(scenarios[0], 0, 5) || scenarios[0].InvalidationReason == "" {
 		t.Fatalf("flat dependent scenario = %+v", scenarios[0])
+	}
+}
+
+func TestEditingExistingDesktopPlanCannotRebindInvalidatedExitScenario(t *testing.T) {
+	plan := models.DailyOperationPlan{Status: "pending", Scenarios: `[{"title":"减仓","action":"反弹减仓","actionType":"reduce","requiresPosition":true,"positionRevision":1}]`,
+		InvalidationReason: "已清仓"}
+	if err := ApplyEditedDesktopPlanPolicy(&plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Status != "invalidated" {
+		t.Fatalf("edited plan status = %q, want invalidated", plan.Status)
+	}
+	var scenarios []models.OperationScenario
+	if err := json.Unmarshal([]byte(plan.Scenarios), &scenarios); err != nil {
+		t.Fatal(err)
+	}
+	if scenarios[0].PositionRevision != 0 || scenarios[0].InvalidationReason == "" {
+		t.Fatalf("edited dependent scenario was rebound: %+v", scenarios[0])
 	}
 }
 

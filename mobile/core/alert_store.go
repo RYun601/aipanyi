@@ -278,7 +278,8 @@ func writeAlertTx(tx *gorm.DB, in alertDTO, quote alerts.QuoteSnapshot) (a price
 		Direction: direction, Price: in.Price, Note: strings.TrimSpace(in.Note),
 		Source: "manual", Enabled: in.Enabled, LastState: "unknown", Mode: in.Mode, Phase: in.Phase,
 		MinVolumeRatio: in.MinVolumeRatio, BookSide: in.BookSide, MinBookBias: in.MinBookBias,
-		InitialNotify: created && in.Enabled && (in.Mode == "price" || in.Mode == ""),
+		InitialNotify:    created && in.Enabled && (in.Mode == "price" || in.Mode == ""),
+		RequiresPosition: in.RequiresPosition,
 	}
 	if a.StockName == "" {
 		a.StockName = norm
