@@ -15,8 +15,11 @@ type monitorTestNotifier struct {
 	payloads []string
 }
 
-func (n *monitorTestNotifier) Notify(_, _, payload string)             { n.payloads = append(n.payloads, payload) }
-func (*monitorTestNotifier) UpdateMonitorStatus(int32)                 {}
+func (n *monitorTestNotifier) Notify(_, _, payload string) string {
+	n.payloads = append(n.payloads, payload)
+	return "submitted"
+}
+func (*monitorTestNotifier) UpdateMonitorStatus(int32, int32)          {}
 func (*monitorTestNotifier) UpdateMonitorSchedule(int64, int64, int64) {}
 
 func TestAlertEngineGroupsStrategyNotifications(t *testing.T) {
@@ -77,6 +80,9 @@ func TestAlertEngineGroupsStrategyNotifications(t *testing.T) {
 	if err := db.Dao.Order("id").Find(&events).Error; err != nil || len(events) != 2 ||
 		events[0].Batch == "" || events[0].Batch != events[1].Batch || events[1].evidence() == nil {
 		t.Fatalf("history = %+v, %v", events, err)
+	}
+	if events[0].NotifyResult != "submitted" || events[1].NotifyResult != "submitted" {
+		t.Fatalf("notify result not recorded: %+v", events)
 	}
 }
 

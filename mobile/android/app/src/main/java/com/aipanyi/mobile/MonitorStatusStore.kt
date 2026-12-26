@@ -18,6 +18,7 @@ data class MonitorStatus(
     val startedAt: Long = 0,
     val heartbeatAt: Long = 0,
     val activeAlerts: Int = 0,
+    val activePlans: Int = 0,
     val windowStart: Long = 0,
     val windowEnd: Long = 0,
     val nextStart: Long = 0,
@@ -44,6 +45,7 @@ data class MonitorStatus(
         append("startedAt=").append(startedAt).append('\n')
         append("heartbeatAt=").append(heartbeatAt).append('\n')
         append("activeAlerts=").append(activeAlerts).append('\n')
+        append("activePlans=").append(activePlans).append('\n')
         append("windowStart=").append(windowStart).append('\n')
         append("windowEnd=").append(windowEnd).append('\n')
         append("nextStart=").append(nextStart).append('\n')
@@ -69,6 +71,7 @@ data class MonitorStatus(
                 startedAt = values["startedAt"]?.toLongOrNull() ?: 0,
                 heartbeatAt = values["heartbeatAt"]?.toLongOrNull() ?: 0,
                 activeAlerts = values["activeAlerts"]?.toIntOrNull() ?: 0,
+                activePlans = values["activePlans"]?.toIntOrNull() ?: 0,
                 windowStart = values["windowStart"]?.toLongOrNull() ?: 0,
                 windowEnd = values["windowEnd"]?.toLongOrNull() ?: 0,
                 nextStart = values["nextStart"]?.toLongOrNull() ?: 0,

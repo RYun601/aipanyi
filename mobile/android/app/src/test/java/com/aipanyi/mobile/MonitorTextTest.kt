@@ -13,8 +13,8 @@ class MonitorTextTest {
     @Test
     fun noEnabledRulesIsNotCalledMonitoring() {
         assertEquals(
-            "未监控 · 没有启用的价格提醒",
-            MonitorText.ongoingText(0, inWindow = true, nextStart = now + 60_000, now = now, zone = zone)
+            "未监控 · 没有启用的提醒或计划",
+            MonitorText.ongoingText(0, 0, inWindow = true, nextStart = now + 60_000, now = now, zone = zone)
         )
     }
 
@@ -22,13 +22,25 @@ class MonitorTextTest {
     fun insideWindowShowsMonitoringCount() {
         assertEquals(
             "后台监控中 · 3 条价格提醒",
-            MonitorText.ongoingText(3, inWindow = true, nextStart = 0, now = now, zone = zone)
+            MonitorText.ongoingText(3, 0, inWindow = true, nextStart = 0, now = now, zone = zone)
+        )
+    }
+
+    @Test
+    fun planOnlyMonitoringIsStillCalledMonitoring() {
+        assertEquals(
+            "后台监控中 · 1 个交易计划",
+            MonitorText.ongoingText(0, 1, inWindow = true, nextStart = 0, now = now, zone = zone)
+        )
+        assertEquals(
+            "后台监控中 · 2 条价格提醒 · 1 个交易计划",
+            MonitorText.ongoingText(2, 1, inWindow = true, nextStart = 0, now = now, zone = zone)
         )
     }
 
     @Test
     fun outsideWindowShowsTheNextStart() {
-        val text = MonitorText.ongoingText(3, inWindow = false, nextStart = now + 3_600_000, now = now, zone = zone)
+        val text = MonitorText.ongoingText(3, 0, inWindow = false, nextStart = now + 3_600_000, now = now, zone = zone)
         assertTrue(text.startsWith("等待交易时段 · "))
         assertTrue(text.endsWith(" 自动开始"))
     }
@@ -37,7 +49,7 @@ class MonitorTextTest {
     fun outsideWindowWithoutAKnownStartStaysGeneric() {
         assertEquals(
             "等待交易时段 · 到点自动开始",
-            MonitorText.ongoingText(2, inWindow = false, nextStart = now - 1, now = now, zone = zone)
+            MonitorText.ongoingText(2, 0, inWindow = false, nextStart = now - 1, now = now, zone = zone)
         )
     }
 

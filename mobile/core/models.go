@@ -53,6 +53,7 @@ type priceAlertEvent struct {
 	Evidence     string
 	RuleSnapshot string    `gorm:"type:text"` // 触发时的完整规则快照，不随规则修改变化
 	TriggeredAt  time.Time `gorm:"index" json:"triggeredAt"`
+	NotifyResult string    `gorm:"size:32" json:"notifyResult,omitempty"`
 }
 
 func (priceAlertEvent) TableName() string { return "mobile_price_alert_event" }
@@ -153,6 +154,7 @@ type alertEventDTO struct {
 	CurrentStatus string               `json:"currentStatus,omitempty"`
 	RuleState     string               `json:"ruleState,omitempty"`
 	Batch         string               `json:"batch,omitempty"`
+	NotifyResult  string               `json:"notifyResult,omitempty"`
 	RuleSnapshot  *triggerRuleSnapshot `json:"ruleSnapshot,omitempty"`
 }
 

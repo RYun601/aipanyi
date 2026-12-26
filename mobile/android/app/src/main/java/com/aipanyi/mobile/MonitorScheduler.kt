@@ -42,6 +42,18 @@ object MonitorScheduler {
         else -> 0
     }
 
+    /**
+     * 是否有任何值得恢复/重算的监控工作：启用的价格提醒、有效的交易计划，或已下发的窗口。
+     * 计划单独盯盘时 active_alerts 为 0，不能只看价格提醒数量。
+     */
+    internal fun hasMonitorWork(
+        start: Long,
+        end: Long,
+        next: Long,
+        activeAlerts: Int,
+        activePlans: Int
+    ): Boolean = activeAlerts > 0 || activePlans > 0 || start > 0 || end > 0 || next > 0
+
     internal fun startDecision(at: Long, expected: Long, end: Long, now: Long): WindowAlarm = when {
         at <= 0 || at != expected -> WindowAlarm.IGNORE
         now < at - EARLY_MS || (end > at && now >= end) -> WindowAlarm.RESCHEDULE
@@ -111,6 +123,7 @@ object MonitorScheduler {
     fun scheduleNext(context: Context, reason: String, refreshIfMissing: Boolean = false, after: Long = 0) {
         val prefs = context.getSharedPreferences(AppNotifier.PREFS, Context.MODE_PRIVATE)
         val start = prefs.getLong(AppNotifier.KEY_WINDOW_START, 0)
+        val end = prefs.getLong(AppNotifier.KEY_WINDOW_END, 0)
         val next = prefs.getLong(AppNotifier.KEY_NEXT_START, 0)
         val now = maxOf(System.currentTimeMillis(), after)
         val at = nextStartAt(start, next, now)
@@ -118,7 +131,12 @@ object MonitorScheduler {
             scheduleStart(context, at)
         } else {
             cancelStartAlarm(context)
-            if (refreshIfMissing && prefs.getInt(AppNotifier.KEY_ACTIVE, 0) > 0 &&
+            val hasWork = hasMonitorWork(
+                start, end, next,
+                prefs.getInt(AppNotifier.KEY_ACTIVE, 0),
+                prefs.getInt(AppNotifier.KEY_ACTIVE_PLANS, 0)
+            )
+            if (refreshIfMissing && hasWork &&
                 !MonitorService.deliverOpeningAlarm(0)) {
                 startMonitorService(context, "recompute_schedule", MonitorService.ACTION_ALARM_START)
             }

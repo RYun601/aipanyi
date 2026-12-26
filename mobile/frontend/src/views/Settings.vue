@@ -96,11 +96,24 @@ function fmtTime(ms) {
 
 /** 后台服务自己写的心跳快照；浏览器里为 null。 */
 const monitor = computed(() => nativeState.monitor || null)
+const monitorSummary = computed(() => {
+  const m = monitor.value
+  if (!m) return ''
+  const parts = []
+  if ((m.activeAlerts || 0) > 0) parts.push(`${m.activeAlerts} 条价格提醒`)
+  if ((m.activePlans || 0) > 0) parts.push(`${m.activePlans} 个交易计划`)
+  return parts.join(' · ')
+})
+const alertChannelWeak = computed(() => {
+  const m = monitor.value
+  return !!m && !!m.notifications && typeof m.alertChannelImportance === 'number' &&
+    m.alertChannelImportance > 0 && m.alertChannelImportance < 4
+})
 const monitorTone = computed(() => {
   const m = monitor.value
   if (!m || !m.hasStatus) return 'idle'
   if (m.stale) return 'down'
-  if (m.running && m.inWindow && (m.activeAlerts || 0) > 0) return 'ok'
+  if (m.running && m.inWindow && monitorSummary.value) return 'ok'
   if (m.interruptedAt && !m.running) return 'down'
   return 'idle'
 })
@@ -109,10 +122,10 @@ const monitorLabel = computed(() => {
   if (!m || !m.hasStatus) return '还没有后台运行记录'
   if (m.stale) return `后台监控已中断，最后一次心跳 ${fmtTime(m.heartbeatAt)}`
   if (m.running) {
-    if ((m.activeAlerts || 0) <= 0) return '本地服务运行中；当前没有启用的价格提醒'
-    return m.inWindow ? `后台监控中 · ${m.activeAlerts} 条价格提醒` : '本地服务运行中；当前非交易时段'
+    if (!monitorSummary.value) return '本地服务运行中；没有启用的提醒或计划'
+    return m.inWindow ? `后台监控中 · ${monitorSummary.value}` : '本地服务运行中；当前非交易时段'
   }
-  if ((m.activeAlerts || 0) <= 0) return '未监控：没有启用的价格提醒'
+  if (!monitorSummary.value) return '未监控：没有启用的提醒或计划'
   return '已暂停：等待交易时段自动启动'
 })
 const monitorNextText = computed(() => {
@@ -198,6 +211,7 @@ async function sendTestNotification() {
   try {
     const msg = await api.sendTestNotification()
     showToast(msg || '已发送')
+    refreshNative()
   } catch (e) {
     showToast(e?.message || '发送失败')
   }
@@ -630,7 +644,13 @@ onMounted(load)
               <van-button size="small" type="danger" plain @click="openAutoStart">去放开</van-button>
             </template>
           </van-cell>
-          <van-cell title="通知权限" :label="nativeState.notifications ? '已开启' : '未开启，价格提醒无法弹出'" center>
+          <van-cell
+            title="通知权限"
+            :label="nativeState.notifications
+              ? (alertChannelWeak ? '已开启，但「价格提醒」渠道不是高优先级，可能不弹横幅' : '已开启')
+              : '未开启，提醒无法弹出'"
+            center
+          >
             <template #right-icon>
               <van-button
                 size="small"
@@ -674,8 +694,8 @@ onMounted(load)
             </template>
           </van-cell>
           <div class="hint" style="margin-top: 10px">
-            后台只在已启用提醒涉及的市场交易时段运行；非交易时段自动停止，下个窗口自动启动。
-            当前启用市场由提醒规则决定（A 股 / 港股 / 美股）。
+            后台只在已启用价格提醒或待执行交易计划涉及的市场交易时段运行；非交易时段自动停止，下个窗口自动启动。
+            当前启用市场由价格提醒和交易计划共同决定（A 股 / 港股 / 美股）。
             设置 → 应用 → 应用启动管理 → AI盘译 → 手动管理，允许自启动、关联启动、后台活动。
           </div>
           <van-button size="small" plain style="margin-top: 10px" @click="refreshNative">刷新状态</van-button>
@@ -699,8 +719,11 @@ onMounted(load)
           <span class="mono">{{ version.version || '-' }}</span>
         </div>
         <div class="row" style="margin-top: 6px">
-          <span class="muted">自选 / 提醒</span>
-          <span class="mono">{{ summary.followed || 0 }} / {{ summary.alerts || 0 }}</span>
+          <span class="muted">自选 / 已启用提醒</span>
+          <span class="mono">{{ summary.followed || 0 }} / {{ summary.enabledAlerts || 0 }}</span>
+        </div>
+        <div v-if="(summary.pendingReviewAlerts || 0) > 0" class="muted" style="margin-top: 6px; color: #e6a23c">
+          有 {{ summary.pendingReviewAlerts }} 条 AI 提醒待复核，尚未生效（共 {{ summary.alerts || 0 }} 条提醒）
         </div>
         <div class="muted" style="margin-top: 10px; line-height: 1.6">
           数据保存在手机本地 SQLite，不上传云端。AI 请求直接发往你配置的服务地址。

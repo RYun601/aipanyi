@@ -8,6 +8,7 @@ import (
 	"aipanyi/backend/logger"
 	"aipanyi/backend/marketcal"
 	"aipanyi/backend/models"
+	planpkg "aipanyi/backend/plans"
 )
 
 var (
@@ -78,6 +79,12 @@ func enabledAlertMarkets() ([]string, error) {
 }
 
 func refreshMonitorSchedule() {
+	now := time.Now()
+	if expired, err := planpkg.ExpireOverduePlans(db.Dao, now); err != nil {
+		logger.SugaredLogger.Warnf("mobile: expire overdue plans failed: %v", err)
+	} else if expired > 0 {
+		logger.SugaredLogger.Infof("mobile: expired overdue plans count=%d", expired)
+	}
 	markets, err := enabledAlertMarkets()
 	if err != nil {
 		logger.SugaredLogger.Errorf("mobile: list enabled alert markets failed: %v", err)
@@ -89,7 +96,6 @@ func refreshMonitorSchedule() {
 		return
 	}
 
-	now := time.Now()
 	current, ok := marketcal.NextMonitorWindow(markets, now)
 	if !ok {
 		sendMonitorSchedule(0, 0, 0)

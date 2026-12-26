@@ -126,6 +126,11 @@ func buildAnalysisMemoryBlock(code string, now time.Time, bars []data.KLineData)
 	// 已撤销成交；它只保留在本机历史中，不再自动注入模型请求。
 	var lastAnalysis *analysismemory.Analysis
 
+	if expired, err := planpkg.ExpireOverduePlans(db.Dao, now); err != nil {
+		logger.SugaredLogger.Warnf("mobile analysis memory: expire overdue plans failed: %v", err)
+	} else if expired > 0 {
+		logger.SugaredLogger.Infof("mobile analysis memory: expired overdue plans count=%d", expired)
+	}
 	planRows, err := planpkg.RecentAllPlans(db.Dao, norm, 5)
 	if err != nil {
 		logger.SugaredLogger.Warnf("mobile analysis memory: list plans failed: %v", err)

@@ -42,7 +42,7 @@ object NotificationHelper {
         nm.createNotificationChannel(alert)
     }
 
-    fun buildOngoing(ctx: Context, active: Int): Notification {
+    fun buildOngoing(ctx: Context, activeAlerts: Int, activePlans: Int): Notification {
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -52,7 +52,8 @@ object NotificationHelper {
         )
         // 通知只说明服务为什么在跑：窗口内才是监控，窗口外只是承载界面用的本地服务。
         val text = MonitorText.ongoingText(
-            active = active,
+            activeAlerts = activeAlerts,
+            activePlans = activePlans,
             inWindow = MonitorScheduler.isInWindow(ctx),
             nextStart = MonitorScheduler.nextStartAt(ctx),
             now = System.currentTimeMillis()
@@ -73,21 +74,25 @@ object NotificationHelper {
             .build()
     }
 
-    fun updateOngoing(ctx: Context, active: Int) {
+    fun updateOngoing(ctx: Context, activeAlerts: Int, activePlans: Int) {
         if (!notificationsEnabled(ctx)) return
-        NotificationManagerCompat.from(ctx).notify(ONGOING_ID, buildOngoing(ctx, active))
+        NotificationManagerCompat.from(ctx).notify(ONGOING_ID, buildOngoing(ctx, activeAlerts, activePlans))
     }
 
-    fun notifyPriceAlert(ctx: Context, title: String, body: String, payload: String) {
+    fun notifyPriceAlert(ctx: Context, title: String, body: String, payload: String): String {
         val target = NotificationTargetParser.parse(payload)
         val targetKind = target.kind
         val eventId = target.eventId
         val stockCode = target.stockCode
         if (!notificationsEnabled(ctx)) {
             RuntimeLog.info("NotificationHelper", "alert event=$eventId result=permission_disabled")
-            return
+            return "permission_disabled"
         }
         ensureChannels(ctx)
+        if (alertChannelImportance(ctx) == NotificationManager.IMPORTANCE_NONE) {
+            RuntimeLog.info("NotificationHelper", "alert event=$eventId result=channel_blocked")
+            return "channel_blocked"
+        }
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("stock_code", stockCode)
@@ -114,9 +119,17 @@ object NotificationHelper {
             val id = if (eventId > 0) targetKey.hashCode() else (System.currentTimeMillis() and 0xFFFFFF).toInt()
             NotificationManagerCompat.from(ctx).notify(id, n)
             RuntimeLog.info("NotificationHelper", "alert event=$eventId result=submitted")
+            return "submitted"
         } catch (e: Exception) {
             RuntimeLog.error("NotificationHelper", "alert event=$eventId result=failed", e)
+            return "failed"
         }
+    }
+
+    /** 价格提醒渠道当前的重要度；未创建时按默认高优先级对待，避免误报“被降级”。 */
+    fun alertChannelImportance(ctx: Context): Int {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return NotificationManager.IMPORTANCE_HIGH
+        return nm.getNotificationChannel(CHANNEL_ALERT)?.importance ?: NotificationManager.IMPORTANCE_HIGH
     }
 
     fun notificationsEnabled(ctx: Context): Boolean {

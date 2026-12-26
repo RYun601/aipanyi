@@ -12,10 +12,18 @@ class BootReceiver : BroadcastReceiver() {
             action != Intent.ACTION_TIME_CHANGED && action != Intent.ACTION_TIMEZONE_CHANGED &&
             action != android.app.AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) return
         RuntimeLog.info("BootReceiver", "action=$action")
-        val active = context.getSharedPreferences(AppNotifier.PREFS, Context.MODE_PRIVATE)
-            .getInt(AppNotifier.KEY_ACTIVE, 0)
-        RuntimeLog.info("BootReceiver", "active alerts=$active")
-        if (active <= 0) return
+        val prefs = context.getSharedPreferences(AppNotifier.PREFS, Context.MODE_PRIVATE)
+        val active = prefs.getInt(AppNotifier.KEY_ACTIVE, 0)
+        val activePlans = prefs.getInt(AppNotifier.KEY_ACTIVE_PLANS, 0)
+        RuntimeLog.info("BootReceiver", "active alerts=$active plans=$activePlans")
+        val hasWork = MonitorScheduler.hasMonitorWork(
+            prefs.getLong(AppNotifier.KEY_WINDOW_START, 0),
+            prefs.getLong(AppNotifier.KEY_WINDOW_END, 0),
+            prefs.getLong(AppNotifier.KEY_NEXT_START, 0),
+            active,
+            activePlans
+        )
+        if (!hasWork) return
         MonitorScheduler.resumeAfterBoot(context)
     }
 }

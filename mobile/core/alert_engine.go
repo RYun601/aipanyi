@@ -137,7 +137,7 @@ func (e *alertEngine) tick(parent context.Context, interval time.Duration) (trig
 		return 0
 	}
 	if e.enabledCount != nil {
-		updateMonitorStatus(e.enabledCount())
+		updateMonitorStatus(e.enabledCount(), lenActivePlans(now))
 	}
 	if len(rules) == 0 {
 		return 0

@@ -11,24 +11,29 @@ import android.content.Context
 class AppNotifier(private val context: Context) : mobilecore.Notifier {
     private var lastStatusAt = 0L
     private var lastStatusActive = -1
+    private var lastStatusPlans = -1
 
-    override fun notify(title: String, body: String, payload: String) {
-        NotificationHelper.notifyPriceAlert(context, title, body, payload)
+    override fun notify(title: String, body: String, payload: String): String {
+        return NotificationHelper.notifyPriceAlert(context, title, body, payload)
     }
 
-    override fun updateMonitorStatus(active: Int) {
-        RuntimeLog.info("AppNotifier", "active alerts=$active")
+    override fun updateMonitorStatus(active: Int, activePlans: Int) {
+        RuntimeLog.info("AppNotifier", "active alerts=$active plans=$activePlans")
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putInt(KEY_ACTIVE, active)
+            .putInt(KEY_ACTIVE_PLANS, activePlans)
             .apply()
-        NotificationHelper.updateOngoing(context, active)
+        NotificationHelper.updateOngoing(context, active, activePlans)
         // 心跳写进状态文件，进程被系统强杀后界面靠它判断“上次监控被中断”。
         val now = System.currentTimeMillis()
-        if (active != lastStatusActive || now - lastStatusAt >= STATUS_INTERVAL_MS) {
+        if (active != lastStatusActive || activePlans != lastStatusPlans || now - lastStatusAt >= STATUS_INTERVAL_MS) {
             lastStatusActive = active
+            lastStatusPlans = activePlans
             lastStatusAt = now
-            MonitorStatusStore.patch(context) { it.copy(heartbeatAt = now, activeAlerts = active) }
+            MonitorStatusStore.patch(context) {
+                it.copy(heartbeatAt = now, activeAlerts = active, activePlans = activePlans)
+            }
         }
     }
 
@@ -45,6 +50,7 @@ class AppNotifier(private val context: Context) : mobilecore.Notifier {
         private const val STATUS_INTERVAL_MS = 30_000L
         const val PREFS = "aipanyi"
         const val KEY_ACTIVE = "active_alerts"
+        const val KEY_ACTIVE_PLANS = "active_plans"
         const val KEY_URL = "local_url"
         const val KEY_WINDOW_START = "monitor_window_start_ms"
         const val KEY_WINDOW_END = "monitor_window_end_ms"
