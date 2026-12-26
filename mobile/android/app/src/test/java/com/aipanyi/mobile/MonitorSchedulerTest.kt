@@ -27,4 +27,12 @@ class MonitorSchedulerTest {
         assertEquals(3_000L, MonitorScheduler.nextStartAt(500, 3_000, 1_000))
         assertEquals(0L, MonitorScheduler.nextStartAt(500, 900, 1_000))
     }
+
+    @Test
+    fun planOnlyOrSavedWindowCountsAsMonitorWork() {
+        assertEquals(true, MonitorScheduler.hasMonitorWork(0, 0, 0, activeAlerts = 0, activePlans = 1))
+        assertEquals(true, MonitorScheduler.hasMonitorWork(start, end, 0, activeAlerts = 0, activePlans = 0))
+        assertEquals(true, MonitorScheduler.hasMonitorWork(0, 0, 0, activeAlerts = 2, activePlans = 0))
+        assertEquals(false, MonitorScheduler.hasMonitorWork(0, 0, 0, activeAlerts = 0, activePlans = 0))
+    }
 }

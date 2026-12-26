@@ -46,6 +46,11 @@ func buildAnalysisMemoryBlock(stockCode string, now time.Time) string {
 	}
 
 	follow := NewStockDataApi().GetFollowedStockByStockCode(code)
+	if expired, err := planpkg.ExpireOverduePlans(db.Dao, now); err != nil {
+		logger.SugaredLogger.Warnf("desktop analysis memory: expire overdue plans failed: %v", err)
+	} else if expired > 0 {
+		logger.SugaredLogger.Infof("desktop analysis memory: expired overdue plans count=%d", expired)
+	}
 	plans, err := planpkg.RecentAllPlans(db.Dao, code, 5)
 	if err != nil {
 		logger.SugaredLogger.Warnf("desktop analysis memory: list plans failed: %v", err)

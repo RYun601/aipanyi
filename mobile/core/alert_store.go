@@ -11,6 +11,7 @@ import (
 
 	"aipanyi/backend/data"
 	"aipanyi/backend/db"
+	"aipanyi/backend/logger"
 	"aipanyi/mobile/alerts"
 	"gorm.io/gorm"
 )
@@ -57,6 +58,7 @@ func alertEventDTOFromModel(e priceAlertEvent) alertEventDTO {
 		TriggeredAt:  e.TriggeredAt.In(alertQuoteZone).Format("2006-01-02 15:04:05"),
 		RuleSnapshot: &snapshot,
 		Batch:        e.Batch,
+		NotifyResult: e.NotifyResult,
 	}
 }
 
@@ -115,9 +117,33 @@ var (
 )
 
 func refreshAlertMonitor() {
-	updateMonitorStatus(lenAlertsEnabled())
+	updateMonitorCounts()
 	scheduleMonitorRefresh()
 	wakeAlertEngine()
+}
+
+func updateMonitorCounts() {
+	updateMonitorStatus(lenAlertsEnabled(), lenActivePlans(time.Now()))
+}
+
+// markAlertEventsNotified 把真实的通知送达结果写回触发记录，方便历史里识别「已触发但没弹出来」。
+func markAlertEventsNotified(events []priceAlertEvent, status string) {
+	status = strings.TrimSpace(status)
+	if len(events) == 0 || status == "" || db.Dao == nil {
+		return
+	}
+	ids := make([]uint, 0, len(events))
+	for _, e := range events {
+		if e.ID > 0 {
+			ids = append(ids, e.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if err := db.Dao.Model(&priceAlertEvent{}).Where("id IN ?", ids).Update("notify_result", status).Error; err != nil {
+		logger.SugaredLogger.Warnf("mobile alert: record notify result failed: %v", err)
+	}
 }
 
 func saveAlert(in alertDTO) (int64, error) {
@@ -361,7 +387,7 @@ func deleteAlert(id int64) (string, error) {
 	if err := db.Dao.Delete(&priceAlert{}, uint(id)).Error; err != nil {
 		return "", err
 	}
-	updateMonitorStatus(lenAlertsEnabled())
+	updateMonitorCounts()
 	scheduleMonitorRefresh()
 	return "删除成功", nil
 }

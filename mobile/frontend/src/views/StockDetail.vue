@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog, showToast } from 'vant'
 import { api, submitTradeDraft } from '../api'
 import { onWS } from '../ws'
-import { alertStatus, changeClass, directionText, fmtPercent, fmtPrice, fmtSignedMoney, timeShort } from '../format'
+import { alertStatus, changeClass, directionText, fmtPercent, fmtPrice, fmtSignedMoney, notifyResultText, timeShort } from '../format'
 import MarkdownView from '../components/MarkdownView.vue'
 import AlertEdit from '../components/AlertEdit.vue'
 import AlertSuggestions from '../components/AlertSuggestions.vue'
@@ -730,6 +730,7 @@ watch(
                 {{ e.ruleSnapshot?.bookSide === 'sell' ? '卖盘占优' : '买盘占优' }} ≥ {{ e.ruleSnapshot?.minBookBias ? fmtPercent(e.ruleSnapshot.minBookBias * 100) : '—' }}
               </div>
               <div v-if="e.evidence">触发行情：量比 {{ e.evidence.volumeRatio ?? '—' }} · 买卖盘 {{ e.evidence.bookBias == null ? '—' : fmtPercent(e.evidence.bookBias * 100) }}</div>
+              <div v-if="e.notifyResult && e.notifyResult !== 'submitted'" class="trigger-error">当时通知未展示：{{ notifyResultText(e.notifyResult) }}</div>
             </div>
             <div v-if="e.ruleState && e.ruleState !== 'current'" class="small trigger-rule-state">
               {{ ruleStateText[e.ruleState] || '原规则状态无法确认' }}；本记录展示的是触发时快照，不会定位成另一条规则。
@@ -758,6 +759,7 @@ watch(
             <div>情景序号：第 {{ (planContext.snapshot.scenarioIndex ?? planContext.event.scenarioIndex) + 1 }} 个 · {{ timeShort(planContext.event.triggeredAt) }}</div>
             <div v-if="planContext.snapshot.scenario?.condition">条件：{{ planContext.snapshot.scenario.condition }}</div>
             <div v-if="planContext.snapshot.scenario?.action">动作：{{ planContext.snapshot.scenario.action }}<span v-if="planContext.snapshot.scenario.position"> · 仓位：{{ planContext.snapshot.scenario.position }}</span></div>
+            <div v-if="planContext.event.notifyResult && planContext.event.notifyResult !== 'submitted'" class="trigger-error">当时通知未展示：{{ notifyResultText(planContext.event.notifyResult) }}</div>
             <div v-if="planContext.planReason" class="trigger-rule-state">{{ planContext.planReason }}</div>
             <div v-if="planContext.planState === 'modified'">原计划已修改，以上是触发时的情景快照，不会定位到修改后的情景。</div>
             <div v-if="!planContext.hasSnapshot" class="muted">升级前的旧记录未保存完整情景快照，以下仅展示可确认字段。</div>

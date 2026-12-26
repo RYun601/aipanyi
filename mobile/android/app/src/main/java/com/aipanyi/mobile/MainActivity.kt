@@ -339,12 +339,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun requestNotificationPermissionNow() {
-        if (Build.VERSION.SDK_INT < 33) return
-        if (NotificationHelper.hasNotificationPermission(this)) {
+        if (Build.VERSION.SDK_INT < 33) {
             openNotificationSettings()
             return
         }
-        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val prefs = getSharedPreferences(AppNotifier.PREFS, MODE_PRIVATE)
+        val asked = prefs.getBoolean("asked_notifications", false)
+        val granted = NotificationHelper.hasNotificationPermission(this)
+        val canAskAgain = shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        when (NotificationPermissionFlow.next(asked, granted, canAskAgain)) {
+            NotificationPermissionAction.OPEN_SETTINGS -> openNotificationSettings()
+            NotificationPermissionAction.REQUEST -> {
+                prefs.edit().putBoolean("asked_notifications", true).apply()
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     fun openBatterySettings() {
@@ -534,6 +543,7 @@ class MainActivity : AppCompatActivity() {
             put("now", now)
             put("hasStatus", status != null)
             put("notifications", NotificationHelper.notificationsEnabled(this@MainActivity))
+            put("alertChannelImportance", NotificationHelper.alertChannelImportance(this@MainActivity))
             put("ignoringBattery", power.isIgnoringBatteryOptimizations(packageName))
             put("exactAlarms", MonitorScheduler.canScheduleExactAlarms(this@MainActivity))
             if (status != null) {
@@ -542,6 +552,7 @@ class MainActivity : AppCompatActivity() {
                 put("startedAt", status.startedAt)
                 put("heartbeatAt", status.heartbeatAt)
                 put("activeAlerts", status.activeAlerts)
+                put("activePlans", status.activePlans)
                 put("inWindow", status.inWindow(now))
                 put("windowStart", status.windowStart)
                 put("windowEnd", status.windowEnd)
@@ -590,6 +601,7 @@ class MainActivity : AppCompatActivity() {
         ApplicationExitInfo.REASON_USER_REQUESTED -> when {
             detail.contains("remove task", true) -> "被多任务清理"
             detail.contains("PowerGenie", true) || detail.contains("high_power", true) -> "被系统高耗电清理"
+            detail.contains("iAware", true) || detail.contains("SystemManager", true) -> "被荣耀系统管家强制停止"
             else -> "被系统强制停止"
         }
         ApplicationExitInfo.REASON_SIGNALED -> "被系统终止进程"

@@ -2005,6 +2005,7 @@ type DailyOperationPlanEvent struct {
 	TriggeredAt      time.Time `json:"triggeredAt" gorm:"index"`
 	PlanRevision     int64     `json:"planRevision,omitempty"`
 	ScenarioSnapshot string    `json:"scenarioSnapshot,omitempty" gorm:"type:text"` // 触发时的情景与计划快照，不随计划修改变化
+	NotifyResult     string    `json:"notifyResult,omitempty" gorm:"size:32"`        // 通知送达结果，空表示未记录
 }
 
 func (DailyOperationPlanEvent) TableName() string {

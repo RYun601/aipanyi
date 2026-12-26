@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { showConfirmDialog, showToast } from 'vant'
 import { api } from '../api'
 import { onWS } from '../ws'
-import { alertStatus, directionText, fmtPrice, timeShort } from '../format'
+import { alertStatus, directionText, fmtPrice, notifyResultText, timeShort } from '../format'
 import { useRouter } from 'vue-router'
 import AlertEdit from '../components/AlertEdit.vue'
 
@@ -147,6 +147,9 @@ onBeforeUnmount(() => off && off())
               <span v-if="e.currentStatus" class="tag-mini">{{ historyStatus[e.currentStatus] }}</span>
               <div v-if="e.evidence" class="muted">量比 {{ e.evidence.volumeRatio }} · 买卖盘 {{ fmtPrice(e.evidence.bookBias * 100) }}%</div>
             </div>
+          </div>
+          <div v-if="e.notifyResult && e.notifyResult !== 'submitted'" class="small" style="color: #e5484d; margin-top: 6px">
+            当时通知未展示：{{ notifyResultText(e.notifyResult) }}
           </div>
         </div>
       </van-tab>

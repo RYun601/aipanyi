@@ -50,6 +50,24 @@ func TestSanitizePlanScenariosDropsEmptyAndNegative(t *testing.T) {
 	}
 }
 
+func TestSanitizePlanScenariosClearsReusedStopLossOnNonProtectiveScenarios(t *testing.T) {
+	out := sanitizePlanScenarios([]models.OperationScenario{
+		{Title: "持有观察", ActionType: "observe", Action: "持有200股观察，不加仓", StopLossPriceNum: 8.9, Target1Min: 9.2},
+		{Title: "回踩买入", ActionType: "buy", Action: "回踩买入100股", StopLossPriceNum: 8.9},
+		{Title: "破位清仓", ActionType: "stop_loss", Action: "清仓剩余", StopLossPriceNum: 8.9},
+		{Title: "支撑减仓", ActionType: "reduce", Action: "减仓100股", StopLossPriceNum: 8.8},
+	})
+	if len(out) != 4 {
+		t.Fatalf("expected 4 scenarios, got %+v", out)
+	}
+	if out[0].StopLossPriceNum != 0 || out[1].StopLossPriceNum != 0 {
+		t.Fatalf("observe/buy scenario kept a reused stop loss: %+v", out[:2])
+	}
+	if out[2].StopLossPriceNum != 8.9 || out[3].StopLossPriceNum != 8.8 {
+		t.Fatalf("protective scenarios lost their own stop loss: %+v", out[2:])
+	}
+}
+
 func TestPlanNotificationText(t *testing.T) {
 	plan := models.DailyOperationPlan{ID: 12, StockName: "赛力斯", PlanDate: "2026-11-27"}
 	scenario := models.OperationScenario{Title: "破位", Action: "清仓剩余"}

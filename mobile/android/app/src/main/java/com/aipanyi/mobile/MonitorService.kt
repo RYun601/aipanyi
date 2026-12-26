@@ -40,7 +40,7 @@ class MonitorService : Service() {
         NotificationHelper.ensureChannels(this)
         startForeground(
             NotificationHelper.ONGOING_ID,
-            NotificationHelper.buildOngoing(this, activeCount())
+            NotificationHelper.buildOngoing(this, activeCount(), activePlanCount())
         )
 
     }
@@ -66,6 +66,7 @@ class MonitorService : Service() {
                 startedAt = now,
                 heartbeatAt = now,
                 activeAlerts = activeCount(),
+                activePlans = activePlanCount(),
                 windowStart = window.start,
                 windowEnd = window.end,
                 nextStart = window.next,
@@ -317,6 +318,10 @@ class MonitorService : Service() {
         getSharedPreferences(AppNotifier.PREFS, MODE_PRIVATE)
             .getInt(AppNotifier.KEY_ACTIVE, 0)
 
+    private fun activePlanCount(): Int =
+        getSharedPreferences(AppNotifier.PREFS, MODE_PRIVATE)
+            .getInt(AppNotifier.KEY_ACTIVE_PLANS, 0)
+
     private fun formatTime(ms: Long): String =
         java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
             .format(java.util.Date(ms))
@@ -359,7 +364,7 @@ class MonitorService : Service() {
                     it.alarmTimeout?.let { r -> it.handler.removeCallbacks(r) }
                     it.alarmTimeout = null
                     it.scheduleStopFromPrefs()
-                    NotificationHelper.updateOngoing(it, it.activeCount())
+                    NotificationHelper.updateOngoing(it, it.activeCount(), it.activePlanCount())
                     it.stopIfIdle("schedule_changed")
                 }
             }

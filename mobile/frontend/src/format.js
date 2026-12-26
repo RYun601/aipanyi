@@ -47,3 +47,17 @@ export function alertStatus(a) {
   if (a.status === 'invalidated') return '条件未满足'
   return '等待有效行情'
 }
+
+/** 触发记录里的真实通知送达结果；submitted 表示已交给系统通知栏展示。 */
+export function notifyResultText(r) {
+  return ({
+    submitted: '已展示',
+    permission_disabled: '通知权限未开启',
+    channel_blocked: '价格提醒渠道被关闭',
+    failed: '系统通知提交失败',
+    push_disabled: '已关闭「发送系统通知」',
+    no_notifier: '通知通道未就绪',
+    bridge_failed: '通知通道异常',
+    unknown: '未确认是否展示'
+  }[r] || r || '')
+}

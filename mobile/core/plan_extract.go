@@ -63,7 +63,7 @@ func extractPlanWithConfig(code, name, analysis string, price float64, cfg data.
 		`"discipline":[{"principle":"原则","detail":"说明"}]}` + "\n" +
 		"规则：\n" +
 		"1. 只提取分析中明确给出的价格；没有明确价格就填 0，不要自己推测。\n" +
-		"2. 止损价填 stopLossPriceNum；买入/减仓区间填 triggerPriceMin/Max；目标价填 target1/2。\n" +
+		"2. 止损价只填在动作类型为 stop_loss，或以止损/清仓为目的的情景；其他情景没有自己独立的止损价就填 0，不要把同一个止损价复制到每个情景。买入/减仓区间填 triggerPriceMin/Max；目标价填 target1/2。\n" +
 		"3. 至少 1 个、最多 5 个情景；每个情景必须有明确动作；没有可执行价位时 scenarios 输出空数组。\n" +
 		"4. 不要编造分析里没有出现的股票、仓位或价位。"
 
@@ -108,12 +108,22 @@ func sanitizePlanScenarios(in []models.OperationScenario) []models.OperationScen
 		sc.Target1Max = nonNegative(sc.Target1Max)
 		sc.Target2Min = nonNegative(sc.Target2Min)
 		sc.Target2Max = nonNegative(sc.Target2Max)
+		clearNonProtectiveStopLoss(&sc)
 		if strings.TrimSpace(sc.Title) == "" && strings.TrimSpace(sc.Action) == "" {
 			continue
 		}
 		out = append(out, sc)
 	}
 	return out
+}
+
+// clearNonProtectiveStopLoss 去掉观察/买入类情景上复用的止损价。
+// 这些情景若保留一个复用的止损价，价格跌破时会以“止损”名义推送一条并不存在的保护指令。
+func clearNonProtectiveStopLoss(sc *models.OperationScenario) {
+	switch strings.ToLower(strings.TrimSpace(sc.ActionType)) {
+	case "observe", "hold", "wait", "buy", "add", "add_position":
+		sc.StopLossPriceNum = 0
+	}
 }
 
 // parsePlanExtraction 解析模型返回的计划 JSON，单独拆出便于单测。
@@ -205,6 +215,11 @@ func savePlanDTO(dto *planDTO) (uint, error) {
 }
 
 func listPlanDTOs(code string, limit int) ([]planDTO, error) {
+	if expired, err := planpkg.ExpireOverduePlans(db.Dao, time.Now()); err != nil {
+		logger.SugaredLogger.Warnf("mobile: expire overdue plans failed: %v", err)
+	} else if expired > 0 {
+		logger.SugaredLogger.Infof("mobile: expired overdue plans count=%d", expired)
+	}
 	rows, err := planpkg.RecentAllPlans(db.Dao, normalizeCode(code), limit)
 	if err != nil {
 		return nil, err

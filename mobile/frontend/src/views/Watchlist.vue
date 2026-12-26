@@ -4,10 +4,13 @@ import { useRouter } from 'vue-router'
 import { showConfirmDialog, showToast } from 'vant'
 import { api } from '../api'
 import { changeClass, fmtPercent, fmtPrice, fmtSignedMoney } from '../format'
+import { isNative, native } from '../native'
 
 const router = useRouter()
 
 const items = ref([])
+const summary = ref({})
+const protectionWarnings = ref([])
 const loading = ref(false)
 const refreshing = ref(false)
 const showSearch = ref(false)
@@ -18,11 +21,36 @@ const removing = ref('')
 let timer = null
 let searchTimer = null
 
+function refreshWarnings() {
+  if (!isNative()) {
+    protectionWarnings.value = []
+    return
+  }
+  const warnings = []
+  if (!native.notificationsEnabled()) warnings.push('通知权限未开启，提醒无法弹出')
+  const m = native.monitorStatus()
+  if (m) {
+    if (m.stale) warnings.push('后台监控已中断，可能漏掉提醒；请检查系统是否强制停止了应用')
+    if (m.notifications && typeof m.alertChannelImportance === 'number' &&
+      m.alertChannelImportance > 0 && m.alertChannelImportance < 4) {
+      warnings.push('「价格提醒」通知渠道不是高优先级，可能不弹横幅')
+    }
+  }
+  if (!native.isIgnoringBatteryOptimizations()) warnings.push('未关闭电池优化，后台可能被系统清理')
+  if (!native.canScheduleExactAlarms()) warnings.push('精确闹钟未开启，交易时段可能延迟启动')
+  protectionWarnings.value = warnings
+}
+
 async function load(silent = false) {
   if (!silent) loading.value = true
   try {
-    const data = await api.getWatchlist()
+    const [data, sum] = await Promise.all([
+      api.getWatchlist(),
+      api.getDataSummary().catch(() => ({}))
+    ])
     items.value = Array.isArray(data) ? data : []
+    summary.value = sum || {}
+    refreshWarnings()
   } catch (e) {
     if (!silent) showToast(e?.message || '加载自选失败')
   } finally {
@@ -127,6 +155,23 @@ onBeforeUnmount(() => {
           <div class="muted">交易时段每 30 秒检查价格提醒</div>
         </div>
         <van-icon name="replay" size="20" style="color: #8a94a6" @click="load()" />
+      </div>
+
+      <div v-if="protectionWarnings.length" class="card" style="border-left: 3px solid #e6a23c">
+        <div class="row">
+          <div style="font-weight: 650">后台提醒可能收不到</div>
+          <van-button size="mini" plain type="primary" @click="router.push('/settings')">去设置</van-button>
+        </div>
+        <div v-for="w in protectionWarnings" :key="w" class="small" style="color: #e6a23c; margin-top: 4px">{{ w }}</div>
+      </div>
+      <div v-if="(summary.pendingReviewAlerts || 0) > 0" class="card" style="border-left: 3px solid #e5484d">
+        <div class="row">
+          <div>
+            <div style="font-weight: 650">有 {{ summary.pendingReviewAlerts }} 条提醒待复核，尚未生效</div>
+            <div class="muted small">AI 建议的提醒需要编辑并复核后才会启用。</div>
+          </div>
+          <van-button size="mini" plain type="danger" @click="router.push('/alerts')">去处理</van-button>
+        </div>
       </div>
 
       <van-loading v-if="loading && !items.length" style="padding: 60px 0" vertical>加载中</van-loading>

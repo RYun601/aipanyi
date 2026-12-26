@@ -495,12 +495,21 @@ func (a *mobileApp) GetVersionInfo() versionDTO {
 
 // SendTestNotification 发一条测试价格提醒，供用户在系统设置里确认通知权限/渠道是否正常。
 func (a *mobileApp) SendTestNotification() string {
-	notifyDevice(
+	status := notifyDevice(
 		"【价格提醒】测试通知",
 		"现价 12.34，已跌破 12.50\n如果你看到这条通知，说明系统通知已打通",
 		"sh600519",
 	)
-	return "已发送测试通知"
+	switch status {
+	case "submitted":
+		return "已发送测试通知，请在通知栏确认"
+	case "permission_disabled":
+		return "通知权限未开启，请先开启通知权限再测试"
+	case "channel_blocked":
+		return "价格提醒通知渠道被关闭，请在系统通知设置中开启"
+	default:
+		return "测试通知发送失败（" + status + "）"
+	}
 }
 
 // 便于排查：返回当前启用的提醒数量。
@@ -510,12 +519,17 @@ func (a *mobileApp) GetMonitorStatus() int {
 
 // 供前端在“关于”页展示数据库路径（不暴露敏感内容）。
 func (a *mobileApp) GetDataSummary() map[string]any {
-	var follows, alerts int64
+	var follows, alerts, enabledAlerts, pendingReview int64
 	db.Dao.Model(&data.FollowedStock{}).Count(&follows)
 	db.Dao.Model(&priceAlert{}).Count(&alerts)
+	db.Dao.Model(&priceAlert{}).Where("enabled = ?", true).Count(&enabledAlerts)
+	db.Dao.Model(&priceAlert{}).Where("enabled = ? AND needs_review = ?", false, true).Count(&pendingReview)
 	return map[string]any{
-		"followed": follows,
-		"alerts":   alerts,
-		"version":  buildVersion,
+		"followed":             follows,
+		"alerts":               alerts,
+		"enabledAlerts":        enabledAlerts,
+		"pendingReviewAlerts":  pendingReview,
+		"activePlans":          lenActivePlans(time.Now()),
+		"version":              buildVersion,
 	}
 }

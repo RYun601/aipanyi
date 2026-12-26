@@ -326,10 +326,12 @@ func publishAlertEvents(events []priceAlertEvent, title, body string) string {
 	for _, e := range events {
 		emitMobile("mobileAlertTriggered", map[string]any{"id": e.ID, "alertId": e.AlertID, "code": e.StockCode})
 	}
-	if !loadMobileSettings().PushEnabled {
-		return "push_disabled"
+	status := "push_disabled"
+	if loadMobileSettings().PushEnabled {
+		status = notifyDevice(title, body, triggerNotificationPayload("alert", last.ID, last.StockCode))
 	}
-	return notifyDevice(title, body, triggerNotificationPayload("alert", last.ID, last.StockCode))
+	markAlertEventsNotified(events, status)
+	return status
 }
 
 func (e *alertEngine) publishStrategyBatch(events []priceAlertEvent) string {

@@ -7,6 +7,7 @@ package plans
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -22,27 +23,27 @@ const (
 	AlertTarget2  = "target2"
 )
 
-// Matches 返回当前价命中的预警类型，按 止损 > 情景触发 > 第一目标 > 第二目标 排列。
-// 与桌面端 MonitorDailyOperationPlan 的判定保持一致；0 值字段不参与判断。
+// Matches 返回当前价命中的最高优先级预警类型：止损 > 情景触发 > 第二目标 > 第一目标。
+// 0 值字段不参与判断；observe 情景只用于观察展示，不产生触发通知。
+// 一个情景一次只返回一个类型，避免同一价格同时命中多档目标重复通知。
 func Matches(sc models.OperationScenario, price float64) []string {
-	if price <= 0 {
+	if price <= 0 || strings.EqualFold(strings.TrimSpace(sc.ActionType), "observe") {
 		return nil
 	}
-	out := make([]string, 0, 4)
 	if sc.StopLossPriceNum > 0 && price <= sc.StopLossPriceNum {
-		out = append(out, AlertStopLoss)
+		return []string{AlertStopLoss}
 	}
 	if sc.TriggerPriceMin > 0 && sc.TriggerPriceMax > 0 &&
 		price >= sc.TriggerPriceMin && price <= sc.TriggerPriceMax {
-		out = append(out, AlertTrigger)
-	}
-	if sc.Target1Min > 0 && price >= sc.Target1Min {
-		out = append(out, AlertTarget1)
+		return []string{AlertTrigger}
 	}
 	if sc.Target2Min > 0 && price >= sc.Target2Min {
-		out = append(out, AlertTarget2)
+		return []string{AlertTarget2}
 	}
-	return out
+	if sc.Target1Min > 0 && price >= sc.Target1Min {
+		return []string{AlertTarget1}
+	}
+	return nil
 }
 
 // ActivePlans 返回指定日期有效的、开启预警且状态为 pending/executing 的计划。
@@ -97,6 +98,30 @@ func RecordEvent(
 ) (bool, error) {
 	_, created, err := RecordEventWithScenario(q, plan, scenarioIndex, models.OperationScenario{Title: scenarioTitle}, alertType, price, at)
 	return created, err
+}
+
+// MarkEventNotifyResult 记录计划触发事件的通知送达结果（submitted/permission_disabled 等）。
+func MarkEventNotifyResult(q *gorm.DB, eventID uint, status string) error {
+	if q == nil || eventID == 0 || strings.TrimSpace(status) == "" {
+		return nil
+	}
+	return q.Model(&models.DailyOperationPlanEvent{}).Where("id = ?", eventID).
+		Update("notify_result", strings.TrimSpace(status)).Error
+}
+
+// ExpireOverduePlans 把已过计划结束日期的 pending/executing 计划标记为 expired。
+// 结束日期当天仍然有效，次日才算过期；返回更新的行数。
+func ExpireOverduePlans(q *gorm.DB, at time.Time) (int64, error) {
+	if q == nil {
+		return 0, nil
+	}
+	day := at.In(time.Local).Format("2006-01-02")
+	result := q.Model(&models.DailyOperationPlan{}).
+		Where("status IN ?", []string{"pending", "executing"}).
+		Where("((plan_end_date = '' OR plan_end_date IS NULL) AND plan_date < ?) "+
+			"OR (plan_end_date <> '' AND plan_end_date IS NOT NULL AND plan_end_date < ?)", day, day).
+		Update("status", "expired")
+	return result.RowsAffected, result.Error
 }
 
 // RecordEventWithScenario 记录触发并保存情景快照。快照不可随后的计划编辑改变，

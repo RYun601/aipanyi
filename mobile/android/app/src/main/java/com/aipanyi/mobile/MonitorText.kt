@@ -16,16 +16,28 @@ object MonitorText {
     fun shortTime(at: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         if (at <= 0) "-" else Instant.ofEpochMilli(at).atZone(zone).format(SHORT_TIME)
 
+    /** 当前真正会被监控的来源摘要：价格提醒和交易计划分开计数，二者都没有时返回 null。 */
+    fun activeSummary(activeAlerts: Int, activePlans: Int): String? {
+        val parts = ArrayList<String>(2)
+        if (activeAlerts > 0) parts += "$activeAlerts 条价格提醒"
+        if (activePlans > 0) parts += "$activePlans 个交易计划"
+        return if (parts.isEmpty()) null else parts.joinToString(" · ")
+    }
+
     fun ongoingText(
-        active: Int,
+        activeAlerts: Int,
+        activePlans: Int,
         inWindow: Boolean,
         nextStart: Long,
         now: Long,
         zone: ZoneId = ZoneId.systemDefault()
-    ): String = when {
-        active <= 0 -> "未监控 · 没有启用的价格提醒"
-        inWindow -> "后台监控中 · $active 条价格提醒"
-        nextStart > now -> "等待交易时段 · ${shortTime(nextStart, zone)} 自动开始"
-        else -> "等待交易时段 · 到点自动开始"
+    ): String {
+        val summary = activeSummary(activeAlerts, activePlans)
+        return when {
+            summary == null -> "未监控 · 没有启用的提醒或计划"
+            inWindow -> "后台监控中 · $summary"
+            nextStart > now -> "等待交易时段 · ${shortTime(nextStart, zone)} 自动开始"
+            else -> "等待交易时段 · 到点自动开始"
+        }
     }
 }

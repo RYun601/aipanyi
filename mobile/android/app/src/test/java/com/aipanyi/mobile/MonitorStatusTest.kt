@@ -22,6 +22,7 @@ class MonitorStatusTest {
             startedAt = 1_000,
             heartbeatAt = 2_000,
             activeAlerts = 3,
+            activePlans = 1,
             windowStart = 10_000,
             windowEnd = 20_000,
             nextStart = 30_000,
@@ -32,6 +33,19 @@ class MonitorStatusTest {
         val target = stateFile()
         MonitorStatusStore.write(target, status)
         assertEquals(status, MonitorStatusStore.read(target))
+    }
+
+    @Test
+    fun statusWithoutActivePlansStillDecodesForOldFiles() {
+        val target = stateFile()
+        target.parentFile?.mkdirs()
+        target.writeText(
+            "v=1\nrunning=1\nheartbeatAt=2000\nactiveAlerts=3\nwindowStart=10000\nwindowEnd=20000\nnextStart=30000\nend=1\n"
+        )
+        val status = MonitorStatusStore.read(target)
+        assertEquals(3, status?.activeAlerts)
+        assertEquals(0, status?.activePlans)
+        assertTrue(status?.running == true)
     }
 
     @Test

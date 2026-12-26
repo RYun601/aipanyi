@@ -6,14 +6,16 @@ import "sync"
 //
 // gomobile generates the Java interface mobilecore.Notifier. Kotlin implements:
 //
-//	override fun notify(title: String, body: String, payload: String)
-//	override fun updateMonitorStatus(active: Int)
+//	override fun notify(title: String, body: String, payload: String): String
+//	override fun updateMonitorStatus(active: Int, activePlans: Int)
 type Notifier interface {
-	// Notify posts a price alert. payload is usually the stock code.
-	Notify(title, body, payload string)
-	// UpdateMonitorStatus updates the ongoing notification's active rule count.
+	// Notify posts a price alert. payload identifies the alert/plan event.
+	// The returned status is the real delivery result: submitted /
+	// permission_disabled / channel_blocked / failed.
+	Notify(title, body, payload string) string
+	// UpdateMonitorStatus updates the ongoing notification's active counts.
 	// int32 maps to Java int (Go int maps to Java long).
-	UpdateMonitorStatus(active int32)
+	UpdateMonitorStatus(active, activePlans int32)
 	// UpdateMonitorSchedule 下发当前/下一个监控窗口，Unix 毫秒；0 表示没有。
 	// int64 在 gomobile 中映射成 Java long，避免 2038 年问题。
 	UpdateMonitorSchedule(startMs, endMs, nextStartMs int64)
@@ -46,17 +48,20 @@ func notifyDevice(title, body, payload string) (status string) {
 			status = "bridge_failed"
 		}
 	}()
-	n.Notify(title, body, payload)
-	return "bridge_delivered"
+	status = n.Notify(title, body, payload)
+	if status == "" {
+		return "unknown"
+	}
+	return status
 }
 
-func updateMonitorStatus(active int) {
+func updateMonitorStatus(active, activePlans int) {
 	n := currentNotifier()
 	if n == nil {
 		return
 	}
 	defer func() { _ = recover() }()
-	n.UpdateMonitorStatus(int32(active))
+	n.UpdateMonitorStatus(int32(active), int32(activePlans))
 }
 
 func sendMonitorSchedule(startMs, endMs, nextStartMs int64) {
